@@ -1,0 +1,328 @@
+/// The Rust core's 34 tests, under the same names and with the same values, then what is new here.
+namespace mask
+
+/// Packs `words` and runs `operation` the way `js/core.mjs` does, but starting with too little room.
+priv fn run(
+    text: str, words: [str], operation: ([u8], [u8], mut [u8]) -> u64 fails E,
+) -> str fails { std.Malformed, E } {
+    let packed = std.bytes.Bytes.new()
+    for word in words {
+        packed.push_u32_le(word.len().to_u32())
+        packed.push_str(word)
+    }
+    let out = std.bytes.Bytes.new()
+    loop {
+        let room = out.len()
+        let space = out.slice_mut(0, room)
+        let size = operation(text, packed, mut space)?
+        if size <= room { return std.text.from_utf8_slice(out.view_range(0, size))? }
+        out.resize(size, 0)
+    }
+}
+
+priv fn masked(text: str, words: [str]) -> str fails { std.Malformed } {
+    run(text, words) { text, words, mut out => mask_text(text, words, mut out)? }?
+}
+
+priv fn fielded(text: str, words: [str]) -> str fails { std.Malformed } {
+    run(text, words) { text, words, mut out => mask_text_with_fields(text, words, mut out)? }?
+}
+
+priv fn decoded(text: str, words: [str]) -> str fails { std.Malformed } {
+    run(text, words) { text, words, mut out => decode_obfuscated_text(text, words, mut out)? }?
+}
+
+test "test_mask_text_basic" {
+    let words = ["secret", "password"]
+    assert masked("My secret password is confidential.", words)? == "My ****** ******** is confidential."
+}
+
+test "test_mask_text_case_insensitive" {
+    let words = ["secret"]
+    assert masked("This is a Secret that should be SECRET.", words)? == "This is a ****** that should be ******."
+}
+
+test "test_mask_text_empty_word" {
+    let words = ["", "password"]
+    assert masked("My password is secure.", words)? == "My ******** is secure."
+}
+
+test "test_mask_text_with_fields_basic" {
+    let words = ["name", "email"]
+    assert fielded("My name is John and my email is john@example.com.", words)? == "My FIELD_2 is John and my FIELD_1 is john@example.com."
+}
+
+test "test_mask_text_with_fields_incremental" {
+    let words = ["first", "second", "third"]
+    assert fielded("The first, second, and third items.", words)? == "The FIELD_2, FIELD_1, and FIELD_3 items."
+}
+
+test "test_mask_text_with_fields_multiple_occurrences" {
+    let words = ["repeat"]
+    assert fielded("This repeat will repeat and repeat again.", words)? == "This FIELD_1 will FIELD_1 and FIELD_1 again."
+}
+
+test "test_decode_obfuscated_text_basic" {
+    let words = ["John", "john@example.com"]
+    assert decoded("My FIELD_2 is FIELD_2_F and my FIELD_1 is FIELD_1_A.", words)? == "My john is John and my john@example.com is JOHN@EXAMPLE.COM."
+}
+
+test "test_decode_obfuscated_text_empty" {
+    let words = ["test"]
+    assert decoded("", words)? == ""
+}
+
+test "test_decode_obfuscated_text_no_fields" {
+    let words = ["secret", "password"]
+    assert decoded("This text has no fields to replace.", words)? == "This text has no fields to replace."
+}
+
+test "test_decode_obfuscated_text_empty_words" {
+    let words = ["", "valid"]
+    assert decoded("This FIELD_1 should be replaced.", words)? == "This valid should be replaced."
+}
+
+test "test_mask_and_decode_roundtrip" {
+    let words = ["username", "password"]
+    assert fielded("My username is admin and my password is 12345.", words)? == "My FIELD_1 is admin and my FIELD_2 is 12345."
+    assert decoded("My FIELD_1 is admin and my FIELD_2 is 12345.", words)? == "My username is admin and my password is 12345."
+}
+
+test "test_mask_and_decode_case_preservation" {
+    let words = ["name", "email", "id"]
+    assert fielded("My Name is john, my EMAIL is test@example.com, and my ID is ABC123.", words)? == "My FIELD_2_F is john, my FIELD_1_A is test@example.com, and my FIELD_3_A is ABC123."
+    assert decoded("My FIELD_2_F is john, my FIELD_1_A is test@example.com, and my FIELD_3_A is ABC123.", words)? == "My Name is john, my EMAIL is test@example.com, and my ID is ABC123."
+}
+
+test "test_case_preservation_variations" {
+    let words = ["test"]
+    assert fielded("this is a test message", words)? == "this is a FIELD_1 message"
+    assert decoded("this is a FIELD_1 message", words)? == "this is a test message"
+    assert fielded("this is a Test message", words)? == "this is a FIELD_1_F message"
+    assert decoded("this is a FIELD_1_F message", words)? == "this is a Test message"
+    assert fielded("this is a TEST message", words)? == "this is a FIELD_1_A message"
+    assert decoded("this is a FIELD_1_A message", words)? == "this is a TEST message"
+}
+
+test "test_mask_text_substring_words" {
+    let words = ["bob", "bobby"]
+    assert masked("bob and bobby are different names", words)? == "*** and ***** are different names"
+    assert fielded("bob and bobby are different names", words)? == "FIELD_2 and FIELD_1 are different names"
+}
+
+test "test_decode_obfuscated_text_mask_word_casing" {
+    let words = ["Rich", "richard"]
+    assert decoded("i want to know which names get removed from the mask, FIELD_2 or FIELD_1 or FIELD_1_F, or FIELD_2, or FIELD_2_F or FIELD_1_A or FIELD_2_A", words)? == "i want to know which names get removed from the mask, rich or richard or Richard, or rich, or Rich or RICHARD or RICH"
+}
+
+test "test_mask_text_with_compound_words" {
+    let words = ["secret", "password"]
+    assert masked("SECRET_TEXT mySecretKey password_123 UserPassword", words)? == "******_TEXT my******Key ********_123 User********"
+}
+
+test "test_mask_text_with_fields_compound_words" {
+    let words = ["secret", "password"]
+    assert fielded("SECRET_TEXT mySecretKey password_123 UserPassword", words)? == "FIELD_2_A_TEXT myFIELD_2_FKey FIELD_1_123 UserFIELD_1_F"
+}
+
+test "test_mask_text_with_fields_camel_case" {
+    let words = ["secret"]
+    assert fielded("thisIsASecretValue SecretData secretConfig", words)? == "thisIsAFIELD_1_FValue FIELD_1_FData FIELD_1Config"
+}
+
+test "test_mask_text_with_fields_snake_case" {
+    let words = ["secret"]
+    assert fielded("this_secret_value SECRET_DATA secret_config", words)? == "this_FIELD_1_value FIELD_1_A_DATA FIELD_1_config"
+}
+
+test "test_mask_text_with_fields_mixed_compound_types" {
+    let words = ["password", "user"]
+    assert fielded("password123 USER_ID userPassword USER-PASS pass_word_user", words)? == "FIELD_1123 FIELD_2_A_ID FIELD_2FIELD_1_F FIELD_2_A-PASS pass_word_FIELD_2"
+}
+
+test "test_decode_obfuscated_text_with_compound_words" {
+    let words = ["password", "secret"]
+    assert decoded("FIELD_1_A_VALUE myFIELD_2_FData FIELD_1_config userFIELD_2_F", words)? == "PASSWORD_VALUE mySecretData password_config userSecret"
+}
+
+test "test_decode_compound_words_with_underscores" {
+    let words = ["secret", "password"]
+    assert decoded("user_FIELD_1_config FIELD_2_A_VALUE important_FIELD_1_data", words)? == "user_password_config SECRET_VALUE important_password_data"
+}
+
+test "test_decode_compound_words_with_camel_case" {
+    let words = ["token", "api"]
+    assert decoded("myFIELD_1_FKey FIELD_2Key theFIELD_1Handler", words)? == "myTokenKey apiKey thetokenHandler"
+}
+
+test "test_decode_compound_words_mixed_formats" {
+    let words = ["user", "auth", "key"]
+    assert decoded("FIELD_1_F-FIELD_2: myFIELD_3_123, FIELD_1_A_FIELD_2, FIELD_1_name", words)? == "User-auth: mykey_123, USER_auth, user_name"
+}
+
+test "test_roundtrip_compound_words" {
+    let words = ["api", "token", "secret"]
+    assert fielded("apiKey: my_secret_token, API_SECRET, secretValue", words)? == "FIELD_3Key: my_FIELD_1_FIELD_2, FIELD_3_A_FIELD_1_A, FIELD_1Value"
+    assert decoded("FIELD_3Key: my_FIELD_1_FIELD_2, FIELD_3_A_FIELD_1_A, FIELD_1Value", words)? == "apiKey: my_secret_token, API_SECRET, secretValue"
+}
+
+test "test_mask_decode_compound_camel_case" {
+    let words = ["user", "token", "api"]
+    assert fielded("myUserToken apiTokenKey userApiHandler", words)? == "myFIELD_2_FFIELD_1_F FIELD_3FIELD_1_FKey FIELD_2FIELD_3_FHandler"
+    assert decoded("myFIELD_2_FFIELD_1_F FIELD_3FIELD_1_FKey FIELD_2FIELD_3_FHandler", words)? == "myUserToken apiTokenKey userApiHandler"
+}
+
+test "test_mask_decode_compound_underscore" {
+    let words = ["user", "token", "api"]
+    assert fielded("my_user_token api_token_key user_api_config", words)? == "my_FIELD_2_FIELD_1 FIELD_3_FIELD_1_key FIELD_2_FIELD_3_config"
+    assert decoded("my_FIELD_2_FIELD_1 FIELD_3_FIELD_1_key FIELD_2_FIELD_3_config", words)? == "my_user_token api_token_key user_api_config"
+}
+
+test "test_mask_decode_mixed_compound_patterns" {
+    let words = ["user", "token", "api"]
+    assert fielded("myUserToken_api user_apiToken API_TOKEN_KEY", words)? == "myFIELD_2_FFIELD_1_F_FIELD_3 FIELD_2_FIELD_3FIELD_1_F FIELD_3_A_FIELD_1_A_KEY"
+    assert decoded("myFIELD_2_FFIELD_1_F_FIELD_3 FIELD_2_FIELD_3FIELD_1_F FIELD_3_A_FIELD_1_A_KEY", words)? == "myUserToken_api user_apiToken API_TOKEN_KEY"
+}
+
+test "test_mask_decode_compound_case_preservation" {
+    let words = ["user", "api"]
+    assert fielded("myUserApi USER_API_KEY user_api_config UserApiToken", words)? == "myFIELD_1_FFIELD_2_F FIELD_1_A_FIELD_2_A_KEY FIELD_1_FIELD_2_config FIELD_1_FFIELD_2_FToken"
+    assert decoded("myFIELD_1_FFIELD_2_F FIELD_1_A_FIELD_2_A_KEY FIELD_1_FIELD_2_config FIELD_1_FFIELD_2_FToken", words)? == "myUserApi USER_API_KEY user_api_config UserApiToken"
+}
+
+test "test_mask_decode_single_letter_components" {
+    let words = ["a", "b"]
+    assert fielded("a_b ab a-b", words)? == "FIELD_1_FIELD_2 FIELD_1FIELD_2 FIELD_1-FIELD_2"
+    assert decoded("FIELD_1_FIELD_2 FIELD_1FIELD_2 FIELD_1-FIELD_2", words)? == "a_b ab a-b"
+    assert fielded("A_B Ab a-B", words)? == "FIELD_1_F_FIELD_2_F FIELD_1_FFIELD_2 FIELD_1-FIELD_2_F"
+    assert decoded("FIELD_1_F_FIELD_2_F FIELD_1_FFIELD_2 FIELD_1-FIELD_2_F", words)? == "A_B Ab a-B"
+}
+
+test "test_decode_obfuscated_text_unknown_fields_unchanged" {
+    let words = ["secret"]
+    assert decoded("Known FIELD_1 and unknown FIELD_99 and FIELD_100_A", words)? == "Known secret and unknown FIELD_99 and FIELD_100_A"
+}
+
+test "test_decode_obfuscated_text_numeric_suffix_after_field" {
+    let words = ["password"]
+    assert decoded("FIELD_1123", words)? == "password123"
+}
+
+test "test_decode_obfuscated_text_preserves_f_suffix_before_literal_ield" {
+    let words = ["secret"]
+    assert decoded("FIELD_1_FIELD_data", words)? == "SecretIELD_data"
+}
+
+test "test_decode_obfuscated_text_adjacent_field_chains" {
+    let words = ["a", "b", "c"]
+    assert decoded("FIELD_1FIELD_2_FIELD_3-FIELD_1_A", words)? == "ab_c-A"
+}
+
+test "a result that does not fit reports its size and stays inside out" {
+    let out: [u8; 12] = [7; 12]
+    // The packed word list holds "a".
+    let size = mask_text_with_fields("a b a", b"\x01\x00\x00\x00a", mut out)?
+    assert size == 17
+    assert std.slice.eq(out, b"FIELD_1 b \x07\x07")
+}
+
+test "input that is not UTF-8 is refused, and so is a word list cut short" {
+    let out: [u8; 8] = [0; 8]
+    assert (try mask_text(b"a\xFFb", b"\x01\x00\x00\x00a", mut out)).is_err()
+    assert (try mask_text(b"a\xC3", b"\x01\x00\x00\x00a", mut out)).is_err()
+    assert (try mask_text(b"a\xC3b", b"\x01\x00\x00\x00a", mut out)).is_err()
+    assert (try mask_text(b"\xC1\x81", b"\x01\x00\x00\x00a", mut out)).is_err()
+    assert (try mask_text("ab", b"\x01\x00\x00\x00\xFF", mut out)).is_err()
+    assert (try mask_text("ab", b"\x02\x00\x00\x00a", mut out)).is_err()
+    assert (try mask_text("ab", b"\x02\x00", mut out)).is_err()
+}
+
+test "the longest word wins, however many bytes its spelling takes" {
+    // The Kelvin sign is longer than `kx`, but it folds to `k`.
+    assert masked("kx \u{212A}x k", ["kx", "\u{212A}"])? == "** **** *"
+    assert fielded("kx KX k", ["kx", "\u{212A}"])? == "FIELD_2 FIELD_2_A FIELD_1"
+}
+
+test "matches land in the right place after letters that fold to another length" {
+    assert masked("\u{212A}\u{23A} end \u{212A}end", ["end"])? == "\u{212A}\u{23A} *** \u{212A}***"
+    assert masked("\u{23A}x", ["\u{2C65}"])? == "**x"
+}
+
+// The Rust core left these matches readable.
+test "every match is hidden in field mode too" {
+    // The long s, the final sigma, and the micro sign against the Greek mu.
+    assert fielded("\u{17F}ecret Secret", ["secret"])? == "FIELD_1 FIELD_1_F"
+    assert fielded("\u{3BF}\u{3B4}\u{3BF}\u{3C3}", ["\u{39F}\u{394}\u{39F}\u{3A3}"])? == "FIELD_1"
+    assert fielded("5 \u{B5}g", ["\u{3BC}g"])? == "5 FIELD_1"
+}
+
+test "a match gets the field of the word it is spelled like" {
+    let words = ["secret", "\u{17F}ecret"]
+    assert fielded("secret \u{17F}ecret SECRET", words)? == "FIELD_2 FIELD_1 FIELD_2_A"
+    assert decoded("FIELD_2 FIELD_1 FIELD_2_A", words)? == "secret \u{17F}ecret SECRET"
+}
+
+test "words with one lowercase form share a field, and each is looked for" {
+    let words = ["\u{130}z", "i\u{307}z", "ab"]
+    assert masked("\u{130}z i\u{307}z", words)? == "*** ****"
+    assert fielded("\u{130}z i\u{307}z AB", words)? == "FIELD_1_F FIELD_1 FIELD_2_A"
+    assert decoded("FIELD_1 FIELD_2_A", words)? == "i\u{307}z AB"
+}
+
+test "a long chain of fields decodes without recursion" {
+    let chain = std.text.repeat("FIELD_1_FIELD_2_", 20_000)
+    assert decoded(chain, ["ab", "c"])? == std.text.repeat("ab_c_", 20_000)
+}
+
+test "case mappings can add letters" {
+    assert lower("\u{130}STANBUL") == "i\u{307}stanbul"
+    assert upper("stra\u{DF}e \u{FB03}") == "STRASSE FFI"
+    assert capitalize("\u{149}a") == "\u{2BC}Na"
+}
+
+test "a capital sigma is final only at the end of a word" {
+    assert lower("\u{39F}\u{3A3} \u{3A3}\u{39F}") == "\u{3BF}\u{3C2} \u{3C3}\u{3BF}"
+    assert lower("\u{3A3}") == "\u{3C3}"
+    assert lower("\u{391}.\u{3A3}\u{301}") == "\u{3B1}.\u{3C2}\u{301}"
+}
+
+test "case suffixes" {
+    assert suffix("ABC") == "_A" && suffix("Abc") == "_F" && suffix("abc") == ""
+    // Digits pass as capitals, but one byte is never all capitals.
+    assert suffix("12") == "_A" && suffix("1") == "" && suffix("A") == "_F"
+    // `ǅ` is titlecase, which is not uppercase.
+    assert suffix("\u{C9}") == "_A" && suffix("\u{1C5}") == ""
+}
+
+/// Letters that match each other in each row, from one to four bytes. None of them is in a field.
+priv const LETTERS: [[str; 3]; 14] = [
+    ["k", "K", "\u{212A}"], ["s", "S", "\u{17F}"], ["\u{E5}", "\u{C5}", "\u{212B}"],
+    ["\u{3C9}", "\u{3A9}", "\u{2126}"], ["\u{3C3}", "\u{3C2}", "\u{3A3}"], ["\u{3BC}", "\u{B5}", "\u{39C}"],
+    ["\u{2C65}", "\u{23A}", "\u{23A}"], ["\u{434}", "\u{414}", "\u{1C81}"], ["\u{AB70}", "\u{13A0}", "\u{13A0}"],
+    ["\u{10428}", "\u{10400}", "\u{10400}"], ["x", "X", "x"], ["\u{7530}", "\u{4E2D}", "\u{1F44D}"],
+    ["\u{301}", "\u{307}", "-"], [" ", " ", "."],
+]
+
+priv fn random_letters(mut r: std.rand.Rng, count: u64) -> str {
+    let out = std.text.with_capacity(4 * count)
+    for _ in 0..count { out.push(LETTERS[r.below(14)][r.below(3)]) }
+    out
+}
+
+// `blood test . --seeds 2000` tries more of them. CI does so with the address and undefined behavior
+// sanitizers, because Blood's own checks still miss some unsafe code.
+test "whatever the words and the text are, no word stays readable" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let count = 1 + r.below(12)
+    let words = [random_letters(mut r, 1 + r.below(4)) for _ in 0..count]
+    let size = r.below(400)
+    let text = random_letters(mut r, size)
+    let hidden = masked(text, words)?
+    let fields = fielded(text, words)?
+    assert hidden.len() == text.len()
+    for word in words {
+        assert !folded_word(hidden).contains(folded_word(word))
+        assert !folded_word(fields).contains(folded_word(word))
+    }
+    assert folded_word(decoded(fields, words)?) == folded_word(text)
+}

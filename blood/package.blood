@@ -1,0 +1,8 @@
+/// The text core of maskmytext.com, built as WebAssembly with no host imports and no capabilities.
+Package {
+    name: "mask"
+    toolchain: "0.0.19"
+    caps: []
+    ffi: Ffi { symbols: ["mm_*"] }
+    deps: [Dep { name: "regex", source: .Blood }]
+}

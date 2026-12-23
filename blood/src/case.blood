@@ -1,0 +1,107 @@
+/// Letter case as Rust's standard library has it. `std.text` maps one scalar to one scalar; a few
+/// scalars need more, and the Rust core this replaces used the full mappings.
+namespace mask
+
+/// Classes in `CASE_RUNS`. Everything else has none of these properties.
+/// `Case_Ignorable`: skipped when looking for the letters around a sigma.
+priv const IGNORABLE: u32 = 1
+/// Uppercase without a lowercase form, like the mathematical capitals.
+priv const CAPITAL: u32 = 3
+/// Has a lowercase form but is not uppercase, like `ǅ`.
+priv const TITLECASE: u32 = 4
+
+priv fn case_class(c: u32) -> u32 {
+    let runs = std.slice.partition_point(CASE_RUNS, { run => run >> 3 <= c })
+    CASE_RUNS[runs - 1] & 7
+}
+
+priv fn is_upper(c: std.text.Char) -> bool {
+    if c < 128 { return c >= 'A' && c <= 'Z' }
+    let class = case_class(c)
+    class == CAPITAL || (class != TITLECASE && std.text.lower_char(c) != c)
+}
+
+/// Simple case folding, which is how matching compares letters.
+pub fn fold(c: std.text.Char) -> std.text.Char {
+    if c < 2048 { std.text.Char(SHORT_FOLDS[c.to_u64()].to_u32()) } else { std.text.fold_char(c) }
+}
+
+/// The folds of all scalars of one or two bytes, worked out by the compiler to keep `fold` quick.
+priv const SHORT_FOLDS: [u16; 2048] = short_folds()
+
+priv fn short_folds() -> [u16; 2048] {
+    let folds: [u16; 2048] = [0; 2048]
+    for c: u64 in 0..2048 { folds[c] = std.text.fold_char(std.text.Char(c.to_u32())).to_u16() }
+    folds
+}
+
+/// `s` in lowercase, by the full mappings: `İ` becomes two scalars, and `Σ` depends on its place.
+pub fn lower(s: str) -> str {
+    if s.is_ascii() { return std.text.ascii_lower_str(s) }
+    let out = std.text.with_capacity(s.len())
+    let at: u64 = 0
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        match next.c {
+            0x130 => out.push("i\u{307}"),
+            0x3A3 => out.push(if ends_word(s, at) { "\u{3C2}" } else { "\u{3C3}" }),
+            _ => out.push_char(std.text.lower_char(next.c)),
+        }
+        at += next.len
+    }
+    out
+}
+
+/// Whether the capital sigma at `at` has a letter before it and none after, past any ignorable marks.
+priv fn ends_word(s: str, at: u64) -> bool {
+    let before = at
+    let after = at + 2
+    let follows = loop {
+        if before == 0 { break false }
+        before = std.text.char_start_before(s, before)
+        let class = case_class(std.text.scalar_at(s, before))
+        if class != IGNORABLE { break class != 0 }
+    }
+    let leads = loop {
+        if after == s.len() { break false }
+        let next = std.text.decode_char(s, after)
+        after += next.len
+        let class = case_class(next.c)
+        if class != IGNORABLE { break class != 0 }
+    }
+    follows && !leads
+}
+
+/// `s` in uppercase, by the full mappings: `ß` becomes `SS`.
+pub fn upper(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { push_upper(mut out, c) }
+    out
+}
+
+/// `s`, which is not empty, with its first scalar in uppercase.
+pub fn capitalize(s: str) -> str {
+    let first = std.text.decode_char(s, 0)
+    let out = std.text.with_capacity(s.len())
+    push_upper(mut out, first.c)
+    out.push(s[first.len..])
+    out
+}
+
+priv fn push_upper(mut out: str, c: std.text.Char) {
+    let i = std.slice.partition_point(LONG_UPPER, { entry => entry.0 < c })
+    if i < LONG_UPPER.len() && LONG_UPPER[i].0 == c {
+        out.push(LONG_UPPER[i].1)
+    } else {
+        out.push_char(std.text.upper_char(c))
+    }
+}
+
+/// How `word`, which is not empty, is capitalized: `_A` for all capitals, `_F` for a first capital.
+/// Anything that is not a letter passes as a capital, but a single byte is never "all".
+pub fn suffix(word: str) -> str {
+    let all = word.len() > 1 && (for c in word.chars() {
+        if std.text.is_alphabetic(c) && !is_upper(c) { break false }
+    } else { true })
+    if all { "_A" } else if is_upper(std.text.decode_char(word, 0).c) { "_F" } else { "" }
+}

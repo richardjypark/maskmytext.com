@@ -8,13 +8,12 @@ on:
   workflow_dispatch:
 
 env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: 1
-  RUSTFLAGS: "-D warnings"
+  # Of the Linux x86-64 archive of the Blood version that blood/package.blood names.
+  BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       cache-key: ${{ steps.cache-key.outputs.value }}
@@ -29,81 +28,94 @@ jobs:
         id: cache-key
         run: echo "value=${{ github.sha }}-${{ github.run_number }}" >> $GITHUB_OUTPUT
 
-      # ─── Rust toolchain & cache ────────────────────────────────────────────────
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # ─── Blood toolchain & cache ───────────────────────────────────────────────
+      - name: Cache Blood
+        uses: actions/cache@v4
         with:
-          targets: wasm32-unknown-unknown
-          components: clippy, rustfmt
+          key: blood-${{ env.BLOOD_SHA256 }}
+          path: ~/blood.tar.gz
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: "rust-cache-${{ hashFiles('**/Cargo.lock') }}"
-          cache-directories: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' blood/package.blood)
+          [ -f ~/blood.tar.gz ] || curl -fsSL --retry 3 -o ~/blood.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $HOME/blood.tar.gz" | sha256sum --check
+          mkdir -p ~/.blood/toolchains/"v$version"
+          tar -xzf ~/blood.tar.gz -C ~/.blood/toolchains/"v$version"
+          echo "$HOME/.blood/toolchains/v$version" >> "$GITHUB_PATH"
+          echo "BLOOD_VERSION=$version" >> "$GITHUB_ENV"
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      # Blood's WebAssembly output needs LLVM 19 or newer, and Ubuntu's default is 18.
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 lld-20
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
 
-      - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: "latest"
-
-      - name: Build WebAssembly
-        run: wasm-pack build --release
+      - name: Look for a newer Blood
+        continue-on-error: true
+        run: |
+          latest=$(gh api repos/anomalyco/blood/releases/latest --jq .tag_name)
+          [ "$latest" = "v$BLOOD_VERSION" ] ||
+            echo "::warning::Blood $latest is out, and only the latest release gets fixes. README.md says how to upgrade."
         env:
-          RUSTFLAGS: "-C opt-level=3"
-
-      # ─── Run Rust WASM tests ────────────────────────────────────────────────────
-      - name: Run Rust WebAssembly tests
-        run: wasm-pack test --chrome --headless
+          GH_TOKEN: ${{ github.token }}
 
       # ─── Node / pnpm setup & cache ─────────────────────────────────────────────
       - name: Setup pnpm
-        uses: pnpm/action-setup@v2
+        uses: pnpm/action-setup@v4
         with:
-          version: 8
+          version: 10
           run_install: false
 
       - name: Setup Node.js with pnpm cache
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: "pnpm"
           cache-dependency-path: "./www/pnpm-lock.yaml"
 
       - name: Install JS dependencies
         working-directory: ./www
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
-      # ─── Build & Test frontend ──────────────────────────────────────────────────
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@v3
-        with:
-          key: playwright-${{ runner.os }}-${{ hashFiles('www/pnpm-lock.yaml') }}
-          path: ~/.cache/ms-playwright
-          restore-keys: |
-            playwright-${{ runner.os }}-
+      # ─── Build & test the text core ─────────────────────────────────────────────
+      - name: Build WebAssembly
+        working-directory: ./www
+        run: pnpm wasm:build
+
+      - name: Test the text core
+        working-directory: ./www
+        run: pnpm test:core
+
+      # With --seeds, only the test that takes random input runs.
+      - name: Test the text core with memory checks
+        working-directory: ./blood
+        run: |
+          for check in --asan --ubsan; do
+            blood test . --release "$check"
+            blood test . --release "$check" --seeds 2000
+          done
+
+      # ─── Build & test the site that gets deployed ───────────────────────────────
+      - name: Run unit tests
+        working-directory: ./www
+        run: pnpm test:unit
+
+      - name: Build production bundle
+        working-directory: ./www
+        run: pnpm build
+        env:
+          NODE_ENV: production
 
       - name: Setup Playwright
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: ./www
-        run: pnpm exec playwright install chromium --with-deps
+        run: pnpm exec playwright install --with-deps
 
-      - name: Run tests
+      - name: Run browser tests
         working-directory: ./www
-        run: pnpm test
-        env:
-          CI: true
+        run: pnpm test:e2e
 
       - name: Upload Playwright report
         if: always()
@@ -112,13 +124,6 @@ jobs:
           name: playwright-report-${{ github.run_id }}
           path: www/playwright-report/
           retention-days: 7
-
-      - name: Build production bundle
-        working-directory: ./www
-        run: pnpm build:prod
-        env:
-          NODE_ENV: production
-          GITHUB_SHA: ${{ github.sha }}
 
       # ─── Ensure CNAME file is included ────────────────────────────────────────────
       - name: Copy CNAME file to dist

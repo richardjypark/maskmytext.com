@@ -170,7 +170,12 @@ export function initApp() {
       return;
     }
 
-    decodeOutput.textContent = decodeObfuscatedText(decodeInput.value, maskWords);
+    try {
+      decodeOutput.textContent = decodeObfuscatedText(decodeInput.value, maskWords);
+    } catch (error) {
+      console.error("Error decoding text:", error);
+      decodeOutput.textContent = "An error occurred while decoding text.";
+    }
   };
 
   const setMode = (mode) => {

@@ -1,0 +1,14 @@
+[package]
+name = "mask-my-text"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+aho-corasick = "1.1"
+js-sys = "0.3"
+memchr = "2.7"
+wasm-bindgen = "0.2.84"

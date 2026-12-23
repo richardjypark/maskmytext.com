@@ -1,0 +1,20 @@
+/// The WebAssembly interface: what `js/core.mjs` calls. See `mask.blood` for what each call does.
+namespace mask
+
+/// Answered when the text is not UTF-8 or the word list is cut short, which `js/core.mjs` never sends.
+priv const MALFORMED: u64 = std.u64.MAX
+
+@export("mm_mask_text")
+pub fn mm_mask_text(text: [u8], words: [u8], mut out: [u8]) -> u64 {
+    try { mask_text(text, words, mut out)? } catch { std.Malformed { .. } => MALFORMED }
+}
+
+@export("mm_mask_text_with_fields")
+pub fn mm_mask_text_with_fields(text: [u8], words: [u8], mut out: [u8]) -> u64 {
+    try { mask_text_with_fields(text, words, mut out)? } catch { std.Malformed { .. } => MALFORMED }
+}
+
+@export("mm_decode_obfuscated_text")
+pub fn mm_decode_obfuscated_text(text: [u8], words: [u8], mut out: [u8]) -> u64 {
+    try { decode_obfuscated_text(text, words, mut out)? } catch { std.Malformed { .. } => MALFORMED }
+}

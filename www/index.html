@@ -11,7 +11,7 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-yrjhayvqNVCaixyWYw6NN88WAf0py6siBOK/Eyz5gBE='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     />
     <link rel="manifest" href="./manifest.json" />
     <link
@@ -21,6 +21,7 @@
       href="./icons/icon-192x192.png"
     />
     <link rel="apple-touch-icon" href="./icons/icon-192x192.png" />
+    <!-- The policy above allows this script by its hash. After a change, the browser's console shows the new one. -->
     <script>
       window.__maskMyTextInitDone = false;
 
@@ -47,8 +48,9 @@
       javascript in your browser.</noscript
     >
     <div id="init-warning" class="init-warning" role="status">
-      Some app features did not initialize. Try a hard refresh to load the
-      latest version.
+      Mask My Text hasn't started yet. If this message stays, load the page
+      again. If that doesn't help, update your browser: this page needs Chrome
+      97, Firefox 102 or Safari 16.4, or a newer version.
     </div>
     <div class="container">
       <header>
