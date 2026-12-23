@@ -22,9 +22,10 @@ function current(name) {
 
 /**
  * Starts a server that answers with what `site.read(name)` returns. Its files are never in the browser's
- * own cache, as when that has expired, so only the service worker can have saved them.
+ * own cache, as when that has expired, so only the service worker can have saved them. Another `caching`
+ * header changes that.
  */
-async function serve(site) {
+async function serve(site, caching = "no-store") {
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url, "http://localhost");
     const name = pathname === "/" ? "index.html" : pathname.slice(1);
@@ -33,7 +34,7 @@ async function serve(site) {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { "content-type": TYPES[path.extname(name)], "cache-control": "no-store" });
+    response.writeHead(200, { "content-type": TYPES[path.extname(name)], "cache-control": caching });
     response.end(body);
   });
   await new Promise((resolve) => server.listen(0, "localhost", resolve));
@@ -58,6 +59,28 @@ test("loads and masks offline after a single visit", async ({ page }) => {
   server.closeAllConnections();
   await page.reload();
   await expectMasking(page);
+});
+
+test("right after a deployment, the page and its scripts are all new", async ({ page }) => {
+  const site = { read: current };
+  const server = await serve(site, "max-age=600"); // As on GitHub Pages: no need to ask again for 10 minutes.
+  const url = `http://localhost:${server.address().port}/`;
+  await page.goto(url);
+  await expect(page.locator("html")).toHaveClass(/js-loaded/);
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+
+  const scripts = ["bootstrap.js", "app-init.js"];
+  site.read = (name) => {
+    if (name === "index.html") return String(current(name)).replace("<html", "<html data-new");
+    return scripts.includes(name) ? `(self.newScripts ??= []).push("${name}");${current(name)}` : current(name);
+  };
+  await page.goto("about:blank");
+  await page.goto(url);
+  await expect(page.locator("html")).toHaveClass(/js-loaded/);
+  await expect(page.locator("html")).toHaveAttribute("data-new");
+  expect(await page.evaluate(() => self.newScripts)).toEqual(scripts);
+  server.close();
+  server.closeAllConnections();
 });
 
 test("a page that can't start after a deployment comes back by itself", async ({ page }) => {

@@ -129,10 +129,10 @@ jobs:
       - name: Copy CNAME file to dist
         run: cp -f www/CNAME www/dist/ || true
 
-      - name: Upload dist artifact
-        uses: actions/upload-artifact@v4
+      # Not in the next job: GitHub can take some seconds to list a new artifact, and deploy-pages looks only once.
+      - name: Upload pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: dist
           path: www/dist
           retention-days: 1
 
@@ -155,18 +155,6 @@ jobs:
     steps:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v4
-
-      - name: Download dist artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist
-
-      - name: Upload pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-          retention-days: 1
 
       - name: Deploy to GitHub Pages
         id: deployment
