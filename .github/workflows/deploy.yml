@@ -131,7 +131,7 @@ jobs:
 
       # Not in the next job: GitHub can take some seconds to list a new artifact, and deploy-pages looks only once.
       - name: Upload pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: www/dist
           retention-days: 1
