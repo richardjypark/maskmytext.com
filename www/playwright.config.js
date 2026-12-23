@@ -19,9 +19,17 @@ module.exports = defineConfig({
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
     },
+    // CI also has the other two engines, which don't run on every system.
+    ...(process.env.CI
+      ? [
+          { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+          { name: "webkit", use: { ...devices["Desktop Safari"] } },
+        ]
+      : []),
   ],
   webServer: {
-    command: "NODE_ENV=test pnpm build && pnpm preview",
+    // CI tests the build that it deploys.
+    command: process.env.CI ? "pnpm preview" : "NODE_ENV=test pnpm build && pnpm preview",
     url: "http://localhost:8080",
     reuseExistingServer: !process.env.CI,
     timeout: 120000,

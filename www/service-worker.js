@@ -16,19 +16,9 @@ const BASE_PATH = (() => {
   return "";
 })();
 
-const APP_SHELL_PATHS = [
-  `${BASE_PATH}/`,
-  `${BASE_PATH}/index.html`,
-  `${BASE_PATH}/bootstrap.js`,
-  `${BASE_PATH}/app-init.js`,
-  `${BASE_PATH}/manifest.json`,
-  `${BASE_PATH}/styles/main.css`,
-  `${BASE_PATH}/icons/icon-192x192.png`,
-  `${BASE_PATH}/icons/icon-512x512.png`,
-  `${BASE_PATH}/pkg/mask_my_text_bg.wasm`,
-  `${BASE_PATH}/pkg/mask_my_text.js`,
-  `${BASE_PATH}/pkg/mask_my_text_bg.js`,
-];
+// webpack.config.js puts every file of the build here, as [path, SHA-256]. The hash of a page is left
+// out, because some proxies and virus scanners add to pages.
+const FILES = BUILD_FILES;
 
 const CACHEABLE_EXTENSIONS = new Set([
   ".html",
@@ -45,24 +35,19 @@ const CRITICAL_NETWORK_FIRST_PATHS = new Set([
   "/index.html",
   "/bootstrap.js",
   "/app-init.js",
-  "/pkg/mask_my_text_bg.wasm",
-  "/pkg/mask_my_text.js",
-  "/pkg/mask_my_text_bg.js",
 ]);
 
+/**
+ * Saves this build's files, all of them or none: the scripts only work with the text core that they were
+ * built with. For some minutes after a deployment, the browser's cache and the server's can still answer
+ * with older files. Then installing fails, the previous worker stays, and the browser tries again later.
+ */
 async function cacheAssets(cache) {
-  try {
-    await cache.addAll(APP_SHELL_PATHS);
-  } catch (error) {
-    console.error("Cache addAll failed:", error);
-    await Promise.allSettled(
-      APP_SHELL_PATHS.map((url) =>
-        cache
-          .add(url)
-          .catch((err) => console.error("Failed to cache:", url, err))
-      )
-    );
-  }
+  const requests = [["", ""], ...FILES].map(
+    ([path, integrity]) =>
+      new Request(`${BASE_PATH}/${path}`, { cache: "no-cache", integrity })
+  );
+  await cache.addAll(requests);
 }
 
 async function cleanupCaches(currentCache) {
@@ -158,20 +143,13 @@ async function pruneRuntimeCache(cache) {
   await Promise.all(toDelete.map((request) => cache.delete(request)));
 }
 
+/**
+ * Answers with the server's file, so that a new version starts right away, or with the saved one if the
+ * server can't be reached. It saves nothing, because the saved files must stay one complete version.
+ */
 async function networkFirst(request) {
   try {
-    const response = await fetch(request);
-    if (
-      response &&
-      response.status === 200 &&
-      response.type === "basic" &&
-      isCacheableRequest(request)
-    ) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone());
-      await pruneRuntimeCache(cache);
-    }
-    return response;
+    return await fetch(request);
   } catch (error) {
     const cachedResponse = await caches.match(request);
     if (cachedResponse) {
@@ -194,11 +172,28 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    Promise.all([cleanupCaches(CACHE_NAME), notifyClients(), self.clients.claim()])
-  );
-});
+/**
+ * Reloads those of `pages` that don't do it themselves. A working page reloads as soon as a new version
+ * takes over (sw-register.js), except one that is still open from the very first visit. But a page can't
+ * start if a worker from before 17 February 2026 answered with the scripts that it had saved: they ask
+ * for a text core that is no longer on the server.
+ */
+async function reloadDeadPages(pages) {
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  for (const { id, url } of pages) {
+    const page = await self.clients.get(id); // Nothing if it has reloaded.
+    page?.navigate(url).catch((error) => console.error("Failed to reload:", error));
+  }
+}
+
+async function activate() {
+  const pages = await self.clients.matchAll({ type: "window" });
+  await Promise.all([cleanupCaches(CACHE_NAME), notifyClients(), self.clients.claim()]);
+  // Not awaited, because no page can load before this worker is active.
+  reloadDeadPages(pages);
+}
+
+self.addEventListener("activate", (event) => event.waitUntil(activate()));
 
 self.addEventListener("message", (event) => {
   if (event.data?.action === "skipWaiting") {

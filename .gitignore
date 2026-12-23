@@ -1,12 +1,15 @@
-# Rust build artifacts
-/target
+# Rust build artifacts, from the benchmark or from before the text core moved to Blood
+target/
+pkg/
 **/*.rs.bk
-# Cargo.lock - Usually committed for applications, uncomment if you want to ignore.
-# Cargo.lock
-
-# Wasm build output
-/pkg
 wasm-pack.log
+
+# Blood build output
+/blood/.blood/
+/blood/dist/
+
+# Benchmark builds and raw results
+/bench/out/
 
 # Web dependencies and build output
 **/node_modules/

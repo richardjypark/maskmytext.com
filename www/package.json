@@ -6,33 +6,31 @@
   "scripts": {
     "preinstall": "npx only-allow pnpm",
     "build": "webpack --config webpack.config.js",
-    "build:prod": "NODE_ENV=production pnpm run wasm:build && NODE_ENV=production webpack --config webpack.config.js",
+    "build:prod": "pnpm run wasm:build && NODE_ENV=production pnpm run build",
     "start": "webpack serve --config webpack.config.js",
     "dev": "pnpm run wasm:build && pnpm run build && pnpm start",
-    "wasm:build": "cd .. && wasm-pack build",
-    "wasm:watch": "cd .. && cargo watch -i .gitignore -i 'pkg/*' -i 'www/*' -s 'wasm-pack build'",
-    "clean": "rm -rf dist/* && rm -rf ../pkg/*",
+    "wasm:build": "cd ../blood && blood pkg fetch && rm -rf .blood && blood build . --target wasm32-unknown-unknown --emit cdylib -o dist/mask_my_text.wasm",
+    "wasm:watch": "node ../blood/watch.mjs",
+    "clean": "rm -rf dist ../blood/dist ../blood/.blood",
     "watch": "concurrently \"pnpm run wasm:watch\" \"webpack serve --config webpack.config.js\"",
+    "test:core": "cd ../blood && blood check . && blood test . && node --test js/*.test.mjs && node ../parity/check.mjs blood:dist/mask_my_text.wasm",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
-    "test": "pnpm run wasm:build && pnpm run test:unit && pnpm run test:e2e",
+    "test": "pnpm run wasm:build && pnpm run test:core && pnpm run test:unit && pnpm run test:e2e",
     "test:debug": "playwright test --debug",
-    "preview": "pnpm dlx serve dist --listen 8080 --cors"
+    "preview": "serve dist --listen 8080 --cors"
   },
   "homepage": "https://maskmytext.com",
-  "dependencies": {
-    "mask-my-text": "file:../pkg"
-  },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
     "@types/node": "^22.14.1",
     "concurrently": "^8.2.2",
     "copy-webpack-plugin": "^11.0.0",
+    "jsdom": "^26.1.0",
     "serve": "^14.2.4",
     "string-replace-loader": "^3.1.0",
     "typescript": "^5.8.3",
     "vitest": "^3.2.4",
-    "jsdom": "^26.1.0",
     "webpack": "^5.99.6",
     "webpack-cli": "^5.1.4",
     "webpack-dev-server": "^4.15.2"

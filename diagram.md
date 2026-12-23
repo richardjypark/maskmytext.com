@@ -76,9 +76,9 @@ graph TD
 
     %% Service Worker Details
     subgraph "Service Worker Functions"
-        SWInstall[Install: Cache Assets]
-        SWActivate[Activate: Clean Old Caches]
-        SWFetch[Fetch: Serve from Cache/Network]
+        SWInstall[Install: Cache Every File of the Build]
+        SWActivate[Activate: Clean Old Caches,<br>Reload Pages That Could Not Start]
+        SWFetch[Fetch: Page and Scripts from the Network First,<br>the Rest from the Cache First]
         SWMessage[Handle Messages]
     end
 
@@ -91,18 +91,19 @@ graph TD
 
     %% Project structure relationships
     subgraph "Project Root"
-        HTMLF[index.html<br>UI + CSS + Main JS]
+        HTMLF[index.html<br>UI]
+        APPF[app-init.js<br>Main JS]
         JSF[index.js<br>WASM Bridge]
         SWF[service-worker.js<br>Offline Support]
-        WASMF[src/lib.rs<br>Rust Text Processor]
+        WASMF[blood/<br>Blood Text Core]
         BSJS[bootstrap.js<br>WASM Loader]
     end
 
-    HTMLF -->|References| JSF
     HTMLF -->|References| BSJS
-    BSJS -->|Imports| JSF
+    BSJS -->|Imports| APPF
+    APPF -->|Imports| JSF
     JSF -->|Calls| WASMF
-    HTMLF -->|Registers| SWF
+    APPF -->|Registers| SWF
 
     %% Data persistence
     subgraph "LocalStorage Items"
@@ -124,9 +125,10 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
 
 1. **Client-Side Architecture**
 
-   - **index.html**: Main entry point containing UI, CSS, and core JavaScript
+   - **index.html**: Main entry point with the UI. Says so if the app hasn't started after 2.5 seconds
+   - **app-init.js**: Connects the UI to the masking functions
    - **index.js**: Bridge to WebAssembly providing masking functions
-   - **WebAssembly Module**: Text processing engine written in Rust
+   - **WebAssembly Module**: Text processing engine written in Blood. It asks the page for nothing: it has no imports
    - **Service Worker**: Enables offline functionality and handles updates
 
 2. **WASM Core Functions**
@@ -134,8 +136,10 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
    - **mask_text**: Replaces sensitive words with asterisks (**\***)
    - **mask_text_with_fields**: Replaces words with FIELD_N placeholders
    - **decode_obfuscated_text**: Converts FIELD_N back to original words
-   - Processes words by length (longer words first)
+   - Where several words match, hides the longest
    - Preserves case information (lowercase, First letter, ALL CAPS)
+   - The page tries all three once before it starts, and doesn't start if a result is wrong
+   - After a crash, the page shows an error, and the next call gets a new instance of the module
 
 3. **Caching Mechanisms**
 
@@ -144,8 +148,8 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
      - maskMode: 'asterisks'|'field_numbers' masking method
      - maskWords: JSON array of words to mask
    - **Service Worker Cache**:
-     - Caches application shell for offline use
-     - Multiple cache versions (v4 in service-worker.js)
+     - Caches every file of the build for offline use, all of them or none
+     - One cache for each deployed version
      - Path-aware caching for different environments
    - **Memory Cache**: Runtime state (Set of maskWords, UI states)
    - **Browser Cache**: Compiled WebAssembly module
@@ -154,21 +158,28 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
 
    - User inputs text and manages word list
    - JavaScript checks maskMode and calls appropriate WASM function
-   - WASM processes text using regex-based word replacement
+   - WASM finds all words at once with an Aho-Corasick automaton, ignoring letter case
    - Asterisks mode: Words replaced with **\***
    - Field numbers mode: Words replaced with FIELD_N
    - Decode functionality available for field numbers mode
 
 5. **Service Worker Lifecycle**
 
-   - Install: Caches application assets
-   - Activate: Cleans up old caches, notifies clients
-   - Fetch: Serves content from cache or network
+   - Install: Caches the files that webpack listed, after checking their SHA-256 hashes
+   - Activate: Cleans up old caches, notifies clients, and reloads pages of an older version that could not start
+   - Fetch: Takes the page and its scripts from the network, or from the cache when offline. Everything else comes from the cache first
    - Message handling: Updates application when new version detected
 
 6. **Project Structure**
-   - **index.html**: Contains UI, styles, and most JavaScript
-   - **index.js**: WebAssembly bridge
-   - **bootstrap.js**: WASM loader
-   - **service-worker.js**: Offline support
-   - **src/lib.rs**: Rust implementation of text processing
+   - **www/**: The site
+     - **index.html**: The UI
+     - **bootstrap.js**: Loads the app, or shows why it can't start
+     - **app-init.js**: The app
+     - **index.js**: WebAssembly bridge
+     - **service-worker.js**: Offline support
+   - **blood/**: The text core
+     - **src/mask.blood**: Masking and decoding
+     - **src/case.blood**: Letter case
+     - **js/core.mjs**: Passes text to the WebAssembly module and back
+   - **parity/**: What the earlier Rust core gave for 8,485 inputs and for every Unicode character, and which of those results are different on purpose
+   - **bench/**: Comparison with the Rust core, which is kept in **bench/rust/r0**

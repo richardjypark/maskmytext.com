@@ -3,10 +3,11 @@ description:
 globs: .github/**
 alwaysApply: false
 ---
-# Rust WebAssembly CI/CD Workflow
+# Blood WebAssembly CI/CD Workflow
 
 ## Core Principles
-- Use `Swatinem/rust-cache@v2` for efficient Rust dependency caching
+- Install exactly the Blood version that `blood/package.blood` names, and check the archive's SHA-256 hash even when it comes from the cache
+- Test the files that get deployed, and don't build them again after the tests
 - Implement composite actions for reusable code setup
 - Share build artifacts between jobs to avoid duplicate work
 - Optimize cache configuration for maximum build speed
