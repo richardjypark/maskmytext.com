@@ -30,7 +30,7 @@ jobs:
 
       # ─── Blood toolchain & cache ───────────────────────────────────────────────
       - name: Cache Blood
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           key: blood-${{ env.BLOOD_SHA256 }}
           path: ~/blood.tar.gz
