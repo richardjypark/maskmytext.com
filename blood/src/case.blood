@@ -21,20 +21,6 @@ priv fn is_upper(c: std.text.Char) -> bool {
     class == CAPITAL || (class != TITLECASE && std.text.lower_char(c) != c)
 }
 
-/// Simple case folding, which is how matching compares letters.
-pub fn fold(c: std.text.Char) -> std.text.Char {
-    if c < 2048 { std.text.Char(SHORT_FOLDS[c.to_u64()].to_u32()) } else { std.text.fold_char(c) }
-}
-
-/// The folds of all scalars of one or two bytes, worked out by the compiler to keep `fold` quick.
-priv const SHORT_FOLDS: [u16; 2048] = short_folds()
-
-priv fn short_folds() -> [u16; 2048] {
-    let folds: [u16; 2048] = [0; 2048]
-    for c: u64 in 0..2048 { folds[c] = std.text.fold_char(std.text.Char(c.to_u32())).to_u16() }
-    folds
-}
-
 /// `s` in lowercase, by the full mappings: `İ` becomes two scalars, and `Σ` depends on its place.
 pub fn lower(s: str) -> str {
     if s.is_ascii() { return std.text.ascii_lower_str(s) }

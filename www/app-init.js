@@ -4,12 +4,12 @@ import {
   clearMaskWords,
   clearTheme,
   loadMaskMode,
-  loadMaskWords,
   loadTheme,
   saveMaskMode,
-  saveMaskWords,
   saveTheme,
+  watchMaskWords,
 } from "./src/state/storage.js";
+import { createWordList } from "./src/state/word-list.js";
 import { renderWordChips } from "./src/ui/word-chips.js";
 
 function parseWordInput(input) {
@@ -118,44 +118,58 @@ export function initApp() {
     throw new Error("One or more required DOM elements are missing.");
   }
 
-  let maskWords = new Set(loadMaskWords());
+  const maskWords = createWordList();
+  maskWords.load();
+  let wordsSaved = true;
   let maskMode = loadMaskMode();
 
   const updateMaskedText = () => {
     try {
-      outputDiv.textContent = maskText(inputTextarea.value, maskWords, maskMode);
+      outputDiv.textContent = maskText(inputTextarea.value, maskWords.byNumber(), maskMode);
     } catch (error) {
       console.error("Error masking text:", error);
       outputDiv.textContent = "An error occurred while masking text.";
     }
   };
 
+  const syncDecodeOutput = () => {
+    if (maskMode !== "field_numbers") {
+      decodeOutput.textContent = "";
+      return;
+    }
+
+    try {
+      decodeOutput.textContent = decodeObfuscatedText(decodeInput.value, maskWords.byNumber());
+    } catch (error) {
+      console.error("Error decoding text:", error);
+      decodeOutput.textContent = "An error occurred while decoding text.";
+    }
+  };
+
+  /** Shows the words, and both texts with them. */
+  const showWords = () => {
+    renderWordChips(wordChipsContainer, maskWords.words(), removeWord);
+    updateMaskedText();
+    syncDecodeOutput();
+  };
+
   /** Words that aren't saved are readable again next time, so the page must say so. */
   const storeWords = () => {
-    const lost = !saveMaskWords([...maskWords]) && maskWords.size > 0;
+    wordsSaved = maskWords.save();
+    const lost = !wordsSaved && maskWords.words().length > 0;
     document.getElementById("words-not-saved")?.classList.toggle("show", lost);
   };
 
   const removeWord = (word) => {
-    maskWords.delete(word);
+    maskWords.remove(word);
     storeWords();
-    renderWordChips(wordChipsContainer, maskWords, removeWord);
-    updateMaskedText();
+    showWords();
   };
 
   const applyWords = (words) => {
-    let added = false;
-    for (const word of words) {
-      if (!maskWords.has(word)) {
-        maskWords.add(word);
-        added = true;
-      }
-    }
-
-    if (added) {
+    if (maskWords.add(words)) {
       storeWords();
-      renderWordChips(wordChipsContainer, maskWords, removeWord);
-      updateMaskedText();
+      showWords();
     }
   };
 
@@ -179,20 +193,6 @@ export function initApp() {
     }
   };
 
-  const syncDecodeOutput = () => {
-    if (maskMode !== "field_numbers") {
-      decodeOutput.textContent = "";
-      return;
-    }
-
-    try {
-      decodeOutput.textContent = decodeObfuscatedText(decodeInput.value, maskWords);
-    } catch (error) {
-      console.error("Error decoding text:", error);
-      decodeOutput.textContent = "An error occurred while decoding text.";
-    }
-  };
-
   const setMode = (mode) => {
     maskMode = mode;
     setMaskMode(mode);
@@ -206,8 +206,15 @@ export function initApp() {
   const theme = loadTheme(prefersDark);
   setTheme(theme, themeToggle);
   setMode(maskMode);
-  renderWordChips(wordChipsContainer, maskWords, removeWord);
-  syncDecodeOutput();
+  renderWordChips(wordChipsContainer, maskWords.words(), removeWord);
+
+  // All tabs have the same words. Otherwise, two of them could give different words the same number.
+  watchMaskWords(() => {
+    if (wordsSaved) {
+      maskWords.load();
+      showWords();
+    }
+  });
 
   document.querySelectorAll(".mode-toggle").forEach((button) => {
     button.addEventListener("click", () => {
@@ -231,9 +238,7 @@ export function initApp() {
   clearWordsBtn.addEventListener("click", () => {
     maskWords.clear();
     storeWords();
-    renderWordChips(wordChipsContainer, maskWords, removeWord);
-    updateMaskedText();
-    syncDecodeOutput();
+    showWords();
   });
 
   clearBtn.addEventListener("click", () => {
@@ -272,9 +277,7 @@ export function initApp() {
     storeWords();
     clearMaskWords();
     clearTheme();
-    renderWordChips(wordChipsContainer, maskWords, removeWord);
-    updateMaskedText();
-    syncDecodeOutput();
+    showWords();
 
     const resetTheme = loadTheme(isDarkPreference());
     setTheme(resetTheme, themeToggle);

@@ -1,5 +1,6 @@
-// Writes src/tables.blood: the case facts Blood's standard library lacks, read from the frozen survey
-// of the Rust build so that both cores agree on every scalar.
+// Writes src/tables.blood: what Blood's standard library doesn't know about letters. The case facts come from
+// the frozen survey of the Rust build, so that both cores agree on every scalar. The accents come from Node,
+// and Unicode promises not to change those.
 //
 //   node blood/tables.mjs
 import { writeFileSync } from "node:fs";
@@ -32,6 +33,31 @@ for (let c = 0; c < 0x110000; c++) {
 
 const long = mapped.filter(([, , upper]) => [...upper].length > 1);
 
+/** Every way to take one accent off a letter, as `[letter, what is left, accent]`. The one that Unicode uses comes first. */
+function accents() {
+  const letters = new Map(); // Each letter by what it is made of, with all its accents taken off.
+  for (let c = 0x80; c < 0x10000; c++) {
+    const letter = String.fromCharCode(c);
+    const [apart, joined] = [letter.normalize("NFD"), letter.normalize("NFC")];
+    // Unicode has some letters twice, and some accents also as two in one. Neither of these are used any more.
+    if (apart === letter || (joined !== letter && ([...joined].length === 1 || /^\p{Mn}/u.test(letter)))) continue;
+    // The core takes Korean syllables apart by itself, and folds case first. \u0345 folds to an ordinary letter.
+    if (/[\uAC00-\uD7A3]/.test(letter) || /\u0345/.test(apart)) continue;
+    if (letter.toLowerCase() === letter || letter.toLowerCase().length > 1) letters.set(apart, letter);
+  }
+  const marks = new Set([...letters.keys()].flatMap((apart) => [...apart].slice(1)));
+  const rows = [];
+  for (const left of new Set([...letters.keys()].map((apart) => apart[0]).concat([...letters.values()])))
+    for (const mark of marks) {
+      const apart = (left + mark).normalize("NFD");
+      if (letters.has(apart)) rows.push([letters.get(apart), left.toLowerCase(), mark, apart.endsWith(mark) ? 0 : 1]);
+    }
+  const code = (s) => s.charCodeAt(0);
+  return rows.sort((a, b) => code(a[0]) - code(b[0]) || a[3] - b[3]).map((row) => row.slice(0, 3).map(code));
+}
+const rows = accents();
+const marks = [...new Set(rows.map((row) => row[2]))].sort((a, b) => a - b);
+
 function lines(items, width = 110) {
   const out = [""];
   for (const item of items) {
@@ -55,5 +81,16 @@ ${lines(runs.map(([c, cls]) => hex(c * 8 + cls)))}
 priv const LONG_UPPER: [(u32, str); ${long.length}] = [
 ${lines(long.map(([c, , upper]) => `(${hex(c)}, "${escaped(upper)}")`))}
 ]
+
+/// Every way to take one accent off a lowercase letter: the letter, what is left of it, and the accent. Letters
+/// are in order, and the first row of each takes off the accent that Unicode writes last.
+priv const ACCENTS: [(u16, u16, u16); ${rows.length}] = [
+${lines(rows.map((row) => `(${row.map(hex).join(", ")})`))}
+]
+
+/// The accents in \`ACCENTS\`, in order.
+priv const MARKS: [u16; ${marks.length}] = [
+${lines(marks.map(hex))}
+]
 `);
-console.log(`${runs.length} runs, ${long.length} long uppercase mappings`);
+console.log(`${runs.length} runs, ${long.length} long uppercase mappings, ${rows.length} accents`);

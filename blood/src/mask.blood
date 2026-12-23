@@ -1,47 +1,100 @@
 /// Hides words in text and puts them back.
 ///
-/// The three public functions take UTF-8 `text` and the caller's word list: for each word, its size in
+/// The public functions take UTF-8 `text` and the caller's word list: for each word, its size in
 /// bytes as a little-endian `u32`, then its UTF-8. They write the result to `out` and return its size.
 /// If that is more than `out` holds, what `out` got is incomplete, and the call must be made again
 /// with more room.
+///
+/// If the list is `numbered`, a word's place in it is the number of its field, and an empty word keeps the
+/// place of one that is gone. That way, a number never moves on to another word, and old texts still
+/// decode after the list has changed. Otherwise, `in_field_order` numbers the words, as the Rust core did.
 namespace mask
-
-priv const PREFIX: str = "FIELD_"
 
 /// Replaces every match of the words with one `*` per byte.
 pub fn mask_text(text: [u8], words: [u8], mut out: [u8]) -> u64 fails { std.Malformed } {
     if text.is_empty() { return 0 }
-    replace_matches(text, unpack(words)?, mut out) { word, _, mut hidden => hidden.resize(word.len(), '*') }?
-}
-
-/// Replaces every match of the words with `FIELD_` and the word's number, plus its case `suffix`.
-pub fn mask_text_with_fields(text: [u8], words: [u8], mut out: [u8]) -> u64 fails { std.Malformed } {
-    if text.is_empty() { return 0 }
-    let list = unpack(words)?
-    let numbered = in_field_order(list)
-    let fields: Map<str, str> = Map.with_capacity(numbered.len())
-    for i in 0..numbered.len() { fields.insert(lower(numbered[i]), "$PREFIX${i + 1}") }
-    // Matching joins letters that `lower` keeps apart, like `s` and `ſ`. A match whose lowercase form
-    // names no field gets the field of a word that it matches.
-    for word in list {
-        let needle = folded_word(word)
-        if !fields.contains_str(needle) && fields.lookup_str(lower(word)) is .Some(field) { fields.insert(needle, field) }
+    let forms: Map<str, u64> = Map.new()
+    for word in unpack(words)? { for form in spellings(word)? { forms.insert(form.clone(), 0) } }
+    let matches = Matches.of(text, forms.keys_view())?
+    let at: u64 = 0
+    let copied: u64 = 0
+    while matches.next() is .Some(found) {
+        let from = std.num.max(found.lo, copied)
+        put(mut out, mut at, text[copied..from])
+        let end = at + (found.hi - from)
+        if end <= out.len() { std.slice.fill(mut out[at..end], '*') }
+        at = end
+        copied = found.hi
     }
-    replace_matches(text, list, mut out) { word, needle, mut hidden =>
-        let found = std.text.from_utf8_slice(word)?
-        if fields.get_view_str(lower(found)) is .Some(field) {
-            hidden.push_str(field)
-        } else if fields.get_view_str(std.text.from_utf8_slice(needle)?) is .Some(field) {
-            hidden.push_str(field)
-        } else {
-            // Can't happen, and must not pass for a masked text if it does.
-            fail std.Malformed { at: 0 }
-        }
-        hidden.push_str(suffix(found))
-    }?
+    put(mut out, mut at, text[copied..])
+    at
 }
 
-/// Unpacks a word list and leaves out empty words.
+/// Replaces every match of the words with `FIELD_` and the word's number, plus its case `suffix`. If two
+/// matches overlap, the number of letters that they have in common stands between their fields: with the
+/// words `John Smith` and `Smith Jones`, the text `John Smith Jones` becomes `FIELD_1_F_C5_FIELD_2_F`.
+pub fn mask_text_with_fields(
+    text: [u8], words: [u8], numbered: bool, mut out: [u8],
+) -> u64 fails { std.Malformed } {
+    if text.is_empty() { return 0 }
+    let given = unpack(words)?
+    let list = if numbered { given.clone() } else { in_field_order(given) }
+    let exact: Map<str, u64> = Map.with_capacity(list.len())
+    for i in 0..list.len() {
+        let key = lower(list[i])
+        if !list[i].is_empty() && !exact.contains_str(key) { exact.insert(key, i + 1) }
+    }
+    // Words can have forms in common, like `O'Brien` with either apostrophe. A match gets the field of the
+    // word that it is spelled like, or else of the first one with its form.
+    let forms: Map<str, u64> = Map.with_capacity(given.len())
+    for word in given {
+        let .Some(number) = exact.lookup_str(lower(word)) else { continue }
+        for form in spellings(word)? { if !forms.contains_str(form) { forms.insert(form.clone(), number) } }
+    }
+    let matches = Matches.of(text, forms.keys_view())?
+    let at: u64 = 0
+    let copied: u64 = 0
+    // The suffix of the last field in `out`.
+    let last: Option<str> = .None
+    while matches.next() is .Some(found) {
+        let word = std.text.from_utf8_slice(text[found.lo..found.hi])?
+        let number = exact.lookup_str(lower(word)) ?? forms.lookup_bytes(matches.form()) ?? 0
+        // Can't happen, and must not pass for a masked text if it does.
+        if number == 0 { fail std.Malformed { at: found.lo } }
+        if found.lo < copied {
+            let shared = weight(std.text.from_utf8_slice(text[found.lo..copied])?)
+            if shared > 0 {
+                put(mut out, mut at, "_C")
+                put_number(mut out, mut at, shared)
+                put(mut out, mut at, "_")
+            }
+        } else {
+            let rest = text[copied..found.lo]
+            if numbered && last is .Some(case) && (reads_on(rest, case) || is_overlap(rest)) { put(mut out, mut at, "_EOW") }
+            put(mut out, mut at, rest)
+        }
+        let case = suffix(word)
+        put(mut out, mut at, "FIELD_")
+        put_number(mut out, mut at, number)
+        put(mut out, mut at, case)
+        last = .Some(case)
+        copied = found.hi
+    }
+    let rest = text[copied..]
+    if numbered && last is .Some(case) && reads_on(rest, case) { put(mut out, mut at, "_EOW") }
+    put(mut out, mut at, rest)
+    at
+}
+
+/// How many letters there are in `s`, which is the same for all spellings: accents count as letters of their
+/// own, and spaces don't count.
+priv fn weight(s: str) -> u64 {
+    let count: u64 = 0
+    for _ in letters(s).chars() { count += 1 }
+    count
+}
+
+/// Unpacks a word list.
 priv fn unpack(packed: [u8]) -> Vec<str> fails { std.Malformed } {
     let words: Vec<str> = []
     let input = std.bytes.Reader.new(packed)
@@ -49,129 +102,97 @@ priv fn unpack(packed: [u8]) -> Vec<str> fails { std.Malformed } {
         let at = input.pos()
         let .Some(size) = input.u32_le() else { fail std.Malformed { at } }
         let .Some(bytes) = input.take(size.to_u64()) else { fail std.Malformed { at } }
-        if !bytes.is_empty() { words.push(std.text.from_utf8_slice(bytes)?) }
+        words.push(std.text.from_utf8_slice(bytes)?)
     }
     words
 }
 
-/// The words that have a field, in the order of their numbers: longest first by bytes, then as given.
-/// Of words with the same lowercase form, only the first has one. Changing this order would change
-/// what people's saved text decodes to.
-priv fn in_field_order(words: Vec<str>) -> Vec<str> {
-    let seen: Set<str> = Set.new()
-    let numbered = [word.clone() for word in words if seen.insert(lower(word))]
-    sort_longest_first(mut numbered)
-    numbered
-}
-
-/// Sorts by bytes, and leaves words of the same size in their order.
-priv fn sort_longest_first(mut words: Vec<str>) {
-    words.sort_by { a, b => b.len().cmp(a.len()) }
-}
-
-/// Copies `text` to `out` with every match of `words` replaced by what `hide` writes for it, given the
-/// match and its folded form. Matching ignores case and hides the longest word at each place.
-priv fn replace_matches(
-    text: [u8], words: Vec<str>, mut out: [u8], hide: ([u8], [u8], mut std.bytes.Bytes) -> () fails E,
-) -> u64 fails { std.Malformed, E } {
-    let at: u64 = 0
-    let copied: u64 = 0
-    if !words.is_empty() {
-        let .Some(automaton) = regex.aho_build(needles(words)) else { fail std.Malformed { at: 0 } }
-        let folded = Folded.of(text)?
-        let from: u64 = 0
-        let drift: u64 = 0
-        let hidden = std.bytes.Bytes.new()
-        while automaton.find_bytes_at(folded.bytes, from) is .Some(hit) {
-            let lo = folded.original(hit.lo, mut drift)
-            let hi = folded.original(hit.hi, mut drift)
-            hidden.clear()
-            hide(text[lo..hi], folded.bytes.view_range(hit.lo, hit.hi), mut hidden)?
-            put(mut out, mut at, text[copied..lo])
-            put(mut out, mut at, hidden)
-            copied = hi
-            from = hit.hi
-        }
+/// The words in the order of their numbers when the list isn't numbered: longest first by bytes, then as given.
+/// Of words with the same lowercase form, only the first in the list has a field.
+priv fn in_field_order(words: [str]) -> Vec<str> {
+    let seen: Map<str, u64> = Map.new()
+    let first: Vec<str> = []
+    for word in words {
+        let key = lower(word)
+        if word.is_empty() || seen.contains_str(key) { continue }
+        seen.insert(key, 0)
+        first.push(word.clone())
     }
-    put(mut out, mut at, text[copied..])
-    at
+    [first[place].clone() for place in longest_first(first)]
 }
 
-/// What the automaton looks for: each word once with its case folded away. The longest come first,
-/// because the first one that matches at a place wins there.
-priv fn needles(words: Vec<str>) -> Vec<str> {
-    let distinct: Set<str> = Set.new()
-    for word in words { let _ = distinct.insert(folded_word(word)) }
-    let needles = distinct.items_view().to_vec()
-    sort_longest_first(mut needles)
+/// The places of `words` by their size in bytes. Words of the same size stay in order. Counting how many
+/// there are of each size takes much less code than the library's sorting.
+priv fn longest_first(words: [str]) -> Vec<u64> {
+    let longest: u64 = 0
+    for word in words { longest = std.num.max(longest, word.len()) }
+    // How many words come before those that are this much shorter than the longest.
+    let before: Vec<u64> = std.Vec.filled(longest + 2, 0)
+    for word in words { before[longest - word.len() + 1] += 1 }
+    for i in 1..before.len() { before[i] += before[i - 1] }
+    let places: Vec<u64> = std.Vec.filled(words.len(), 0)
+    for i in 0..words.len() {
+        let shorter = longest - words[i].len()
+        places[before[shorter]] = i
+        before[shorter] += 1
+    }
+    places
+}
+
+/// Finds the words in a text, one after the other.
+priv struct Matches {
+    automaton: Option<regex.AhoCorasick>
+    text: Folded
+    /// The last match, in folded offsets.
+    last: regex.Span
+    /// The first match that begins after those that were looked at.
+    upcoming: Option<regex.Span>
+}
+
+/// Where a match is in the original text.
+@derive(Copy)
+priv struct Found { lo: u64, hi: u64 }
+
+priv fn Matches.of(text: [u8], forms: [str]) -> Matches fails { std.Malformed } {
+    let last = regex.Span { lo: 0, hi: 0 }
+    if forms.is_empty() { return Matches { automaton: .None, text: Folded.of("")?, last, upcoming: .None } }
+    // The longest come first, because the first one that matches at a place wins there.
+    let needles = [forms[place].clone() for place in longest_first(forms)]
     // The automaton refuses a single word. A repeat of it changes nothing.
     if needles.len() == 1 { needles.push(needles[0].clone()) }
-    needles
+    let .Some(automaton) = regex.aho_build(needles) else { fail std.Malformed { at: 0 } }
+    let folded = Folded.of(text)?
+    let upcoming = automaton.find_bytes_at(folded.bytes, 0)
+    Matches { automaton: .Some(automaton), text: folded, last, upcoming }
 }
 
-priv fn folded_word(word: str) -> str {
-    let out = std.text.with_capacity(word.len())
-    for c in word.chars() { out.push_char(fold(c)) }
-    out
-}
-
-/// Text with letter case folded away.
-priv struct Folded {
-    bytes: std.bytes.Bytes
-    /// The folded and original offsets after each scalar whose folded form has another length.
-    drifts: Vec<(u64, u64)>
-}
-
-priv fn Folded.of(text: [u8]) -> Folded fails { std.Malformed } {
-    let bytes = std.bytes.Bytes.with_capacity(text.len())
-    let drifts: Vec<(u64, u64)> = []
-    let copied: u64 = 0
-    let at: u64 = 0
-    while at < text.len() {
-        let lead = text[at]
-        if lead < 0x80 {
-            // Often a single space between words of another script.
-            at += 1
-            if at < text.len() && text[at] < 0x80 { at = text.find_non_ascii(at, text.len()) }
-            continue
+/// The next match, which can overlap the last one. Of those that begin no later than the last one ends, it is
+/// the one that goes furthest, so that nothing is left of a word that is only partly hidden so far.
+priv fn Matches.next(mut m: Matches) -> Option<Found> {
+    let .Some(automaton) = m.automaton else { return .None }
+    let end = m.last.hi
+    loop {
+        let best = regex.Span { lo: end, hi: end }
+        while m.upcoming is .Some(hit) && hit.lo <= end {
+            if hit.hi > end && hit.hi >= best.hi { best = hit }
+            m.upcoming = automaton.find_bytes_at(m.text.bytes, hit.lo + 1)
         }
-        if (lead >= 0xE3 && lead <= 0xE9) || (lead >= 0xEB && lead <= 0xEE) {
-            // Chinese, Japanese and most Korean: nothing from U+3000 to U+9FFF or U+B000 to U+EFFF has case.
-            at += 3
-            continue
+        if best.hi > end {
+            m.last = best
+            return .Some(Found { lo: Folded.start_of(m.text, best.lo), hi: Folded.end_of(m.text, best.hi) })
         }
-        let c: std.text.Char = 0
-        let size: u64 = 2
-        if lead >= 0xC2 && lead < 0xE0 && at + 1 < text.len() && text[at + 1] & 0xC0 == 0x80 {
-            // Most other letters take two bytes, which are quicker to read right here.
-            c = std.text.Char(((lead & 0x1F).to_u32() << 6) | (text[at + 1] & 0x3F).to_u32())
-        } else {
-            let next = text.decode_utf8_at(at)?
-            c = next.c
-            size = next.len
-        }
-        let folded = fold(c)
-        if folded != c {
-            bytes.push_bytes(text[copied..at])
-            copied = at + size
-            if bytes.push_scalar(folded) != size { drifts.push((bytes.len(), copied)) }
-        }
-        at += size
+        let .Some(hit) = m.upcoming else { return .None }
+        end = hit.lo
     }
-    bytes.push_bytes(text[copied..])
-    let size = bytes.len()
-    let all = bytes.slice_mut(0, size)
-    for b in mut all { b = std.text.ascii_lower(b) }
-    Folded { bytes, drifts }
 }
 
-/// The original offset of the folded offset `at`. Offsets must be asked for in order: `drift`
-/// starts at 0 and keeps the place.
-priv fn Folded.original(f: Folded, at: u64, mut drift: u64) -> u64 {
-    while drift < f.drifts.len() && f.drifts[drift].0 <= at { drift += 1 }
-    if drift == 0 { return at }
-    let (folded, original) = f.drifts[drift - 1]
-    original + (at - folded)
+/// The last match as the words' forms spell it.
+priv fn Matches.form(m: Matches) -> [u8] { m.text.bytes.view_range(m.last.lo, m.last.hi) }
+
+priv fn put_number(mut out: [u8], mut at: u64, number: u64) {
+    let digits = ""
+    digits.push_u64(number)
+    put(mut out, mut at, digits)
 }
 
 /// Writes `src` at `at` if it fits, and moves `at` past it either way.
@@ -179,73 +200,4 @@ priv fn put(mut out: [u8], mut at: u64, src: [u8]) {
     let end = at + src.len()
     if end <= out.len() { let _ = std.slice.copy_bytes(mut out[at..end], src) }
     at = end
-}
-
-/// A hidden word, spelled for each case suffix.
-priv struct Field { plain: str, first: str, all: str }
-
-/// Puts the words back in place of the fields that `mask_text_with_fields` wrote.
-pub fn decode_obfuscated_text(text: [u8], words: [u8], mut out: [u8]) -> u64 fails { std.Malformed } {
-    let start = find_prefix(text, 0)
-    let fields: Vec<Field> = []
-    // Most text has no fields, and then a long word list needn't be read.
-    if start < text.len() {
-        for word in in_field_order(unpack(words)?) {
-            let plain = lower(word)
-            fields.push(Field { first: capitalize(plain), all: upper(word), plain })
-        }
-    }
-    let at: u64 = 0
-    let copied: u64 = 0
-    while start < text.len() {
-        let from = start + 1
-        if field_at(text, start, fields.len()) is .Some((number, end)) {
-            put(mut out, mut at, text[copied..start])
-            let field = fields[number - 1]
-            let rest = text[end..]
-            copied = end
-            if rest.starts_with("_A") {
-                put(mut out, mut at, field.all)
-                copied += 2
-            } else if rest.starts_with("_F") && field_at(text, end + 1, fields.len()).is_none() {
-                put(mut out, mut at, field.first)
-                copied += 2
-            } else {
-                // The F of `FIELD_1_FIELD_2` starts the next field.
-                put(mut out, mut at, field.plain)
-            }
-            from = copied
-        }
-        start = find_prefix(text, from)
-    }
-    put(mut out, mut at, text[copied..])
-    at
-}
-
-/// The offset of the first `FIELD_` in `text[from..]`, or the end of `text`.
-priv fn find_prefix(text: [u8], from: u64) -> u64 {
-    let at = text.find_byte(from, text.len(), 'F')
-    while at < text.len() && !text[at..].starts_with(PREFIX) { at = text.find_byte(at + 1, text.len(), 'F') }
-    at
-}
-
-/// The number of the field at `at`, up to `fields`, and where that number ends. Digits past the
-/// longest number that names a field are ordinary text, as in `FIELD_12` when there is one field,
-/// unless a case suffix follows them: `FIELD_12_A` is the whole name of a field there isn't.
-priv fn field_at(text: [u8], at: u64, fields: u64) -> Option<(u64, u64)> {
-    if !text[at..].starts_with(PREFIX) { return .None }
-    let end = at + PREFIX.len()
-    let number: u64 = 0
-    let found: Option<(u64, u64)> = .None
-    while end < text.len() && std.text.is_ascii_digit(text[end]) {
-        // A number that is already too big stays so.
-        if number <= fields { number = number * 10 + (text[end] - '0').to_u64() }
-        end += 1
-        if number > 0 && number <= fields { found = .Some((number, end)) }
-    }
-    if found is .Some((_, named)) && named < end {
-        let rest = text[end..]
-        if rest.starts_with("_A") || rest.starts_with("_F") { return .None }
-    }
-    found
 }

@@ -1,0 +1,210 @@
+/// Puts hidden words back.
+namespace mask
+
+/// A word as its fields spell it: without a suffix, with `_F`, and with `_A`.
+priv struct Field { word: str, plain: str, first: str, all: str }
+
+/// The spelling from the word list stands for its own case. `John Smith` has the suffix `_F`, so
+/// `FIELD_1_F` becomes `John Smith` and not `John smith`.
+priv fn Field.of(word: str) -> Field {
+    // The place of a word that is gone.
+    if word.is_empty() { return Field { word: "", plain: "", first: "", all: "" } }
+    let field = Field { word: word.clone(), plain: cased(word, ""), first: cased(word, "_F"), all: cased(word, "_A") }
+    match suffix(word) {
+        "_A" => { field.all = word.clone() }
+        "_F" => { field.first = word.clone() }
+        _ => { field.plain = word.clone() }
+    }
+    field
+}
+
+priv fn cased(word: str, case: str) -> str {
+    match case { "_A" => upper(word), "_F" => capitalize(lower(word)), _ => lower(word) }
+}
+
+priv fn Field.spelled(f: Field, case: str) -> view str {
+    match case { "_A" => f.all, "_F" => f.first, _ => f.plain }
+}
+
+/// Replaces the fields that `mask_text_with_fields` wrote with their words.
+pub fn decode_obfuscated_text(
+    text: [u8], words: [u8], numbered: bool, mut out: [u8],
+) -> u64 fails { std.Malformed } {
+    let start = find_name(text, 0)
+    let fields: Vec<Field> = []
+    // Most text has no fields, and then a long word list needn't be read.
+    if start < text.len() {
+        let given = unpack(words)?
+        for word in if numbered { given } else { in_field_order(given) } { fields.push(Field.of(word)) }
+    }
+    let at: u64 = 0
+    let copied: u64 = 0
+    while start < text.len() {
+        let from = start + 1
+        if !is_ordinary(text, start, copied) && name_at(text, start, fields) is .Some(name) {
+            put(mut out, mut at, text[copied..start])
+            put(mut out, mut at, fields[name.number - 1].spelled(name.case))
+            copied = name.end
+            let last = name
+            while !last.closed && overlap_at(text, copied, fields[last.number - 1].word, fields) is .Some((next, rest)) {
+                put(mut out, mut at, rest)
+                copied = next.end
+                last = next
+            }
+            from = copied
+        }
+        start = find_name(text, from)
+    }
+    put(mut out, mut at, text[copied..])
+    at
+}
+
+/// Whether the small letters at `at` are the end of an ordinary name in a program, like `textfield_1` or
+/// `custom_field_1`, and not another field after the one that ends at `last`.
+priv fn is_ordinary(text: [u8], at: u64, last: u64) -> bool {
+    if at == last || text[at..].starts_with("FIELD") { return false }
+    std.text.is_ascii_alnum(text[at - 1]) || (text[at - 1] == '_' && (last == 0 || at - 1 > last))
+}
+
+/// The name of a field in a text. An `_EOW`, for "end of word", closes it if what follows would otherwise read as a
+/// part of it.
+priv struct Name { number: u64, case: str, end: u64, closed: bool }
+
+/// The name at `at`, unless its word is gone. AI models also write `field_2_f` or `FIELD\_2\_F` for `FIELD_2_F`.
+priv fn name_at(text: [u8], at: u64, fields: [Field]) -> Option<Name> {
+    let .Some((number, end)) = number_at(text, at, fields.len()) else { return .None }
+    if fields[number - 1].word.is_empty() { return .None }
+    let name = Name { number, case: "", end, closed: false }
+    let letter = after_underscore(text, end)
+    if letter > end && letter < text.len() {
+        let rest = text[letter + 1..]
+        // Otherwise, only a whole suffix counts. `field_1_first` has none.
+        let exact = text[at..].starts_with("FIELD")
+        let c = if exact { text[letter] } else if !rest.is_empty() && std.text.is_ascii_alnum(rest[0]) { ' ' } else {
+            std.text.ascii_upper(text[letter])
+        }
+        if c == 'A' { name.case = "_A" }
+        // The F of `FIELD_1_FIELD_2` starts the next field.
+        else if c == 'F' && number_at(text, letter, fields.len()).is_none() { name.case = "_F" }
+        if !name.case.is_empty() { name.end = letter + 1 }
+    }
+    if ends_name(text[name.end..]) is .Some(size) {
+        name.end += size
+        name.closed = true
+    }
+    .Some(name)
+}
+
+/// Whether `rest`, the text after a field with the suffix `case`, would read as a part of the field's name:
+/// `FIELD_1` and the `2` of `name2` would be another field, `FIELD_12`.
+priv fn reads_on(rest: [u8], case: str) -> bool {
+    if ends_name(rest).is_some() { return true }
+    if !case.is_empty() || rest.is_empty() { return false }
+    let letter = after_underscore(rest, 0)
+    std.text.is_ascii_digit(rest[0]) || (letter > 0 && letter < rest.len() && (rest[letter] == 'A' || rest[letter] == 'F'))
+}
+
+/// The size of the `_EOW` with which `rest` starts, if that closes a name.
+priv fn ends_name(rest: [u8]) -> Option<u64> {
+    let letter = after_underscore(rest, 0)
+    let next = letter + 3
+    if letter == 0 || !spells(rest, letter, "EOW") || next == rest.len() { return .None }
+    if std.text.is_ascii_digit(rest[next]) || after_underscore(rest, next) > next { .Some(next) } else { .None }
+}
+
+/// The number of the field whose name is at `at`, up to `fields`, and where that number ends. Digits past the
+/// longest number that names a field are ordinary text, as in `FIELD_12` when there is one field,
+/// unless a case suffix follows them: `FIELD_12_A` is the whole name of a field there isn't.
+priv fn number_at(text: [u8], at: u64, fields: u64) -> Option<(u64, u64)> {
+    if !spells(text, at, "FIELD") { return .None }
+    let exact = text[at..].starts_with("FIELD")
+    let end = after_underscore(text, at + 5)
+    if end == at + 5 { return .None }
+    let number: u64 = 0
+    let found: Option<(u64, u64)> = .None
+    while end < text.len() && std.text.is_ascii_digit(text[end]) {
+        // A number that is already too big stays so.
+        if number <= fields { number = number * 10 + (text[end] - '0').to_u64() }
+        end += 1
+        if number > 0 && number <= fields { found = .Some((number, end)) }
+    }
+    if found is .Some((_, named)) && named < end {
+        let letter = after_underscore(text, end)
+        let suffixed = letter > end && letter < text.len() && (text[letter] == 'A' || text[letter] == 'F')
+        if !exact || suffixed { return .None }
+    }
+    found
+}
+
+/// Reads the `_C5_` between two fields, whose words have five letters in common. Gives the number of letters and where
+/// the second field starts.
+priv fn shared_at(text: [u8], at: u64) -> Option<(u64, u64)> {
+    let letter = after_underscore(text, at)
+    if letter == at || letter == text.len() || std.text.ascii_upper(text[letter]) != 'C' { return .None }
+    let end = letter + 1
+    let shared: u64 = 0
+    while end < text.len() && std.text.is_ascii_digit(text[end]) && shared < 1_000_000 {
+        shared = shared * 10 + (text[end] - '0').to_u64()
+        end += 1
+    }
+    let start = after_underscore(text, end)
+    if shared == 0 || start == end { .None } else { .Some((shared, start)) }
+}
+
+/// Whether `rest`, the text between two fields, looks like what `shared_at` reads.
+priv fn is_overlap(rest: [u8]) -> bool { shared_at(rest, 0) is .Some((_, end)) && end == rest.len() }
+
+/// The field that overlaps the one before it, which ends at `at` and has the word `before`, and what it adds. The
+/// two words must really share as many letters as the text says.
+priv fn overlap_at(text: [u8], at: u64, before: str, fields: [Field]) -> Option<(Name, str)> {
+    let .Some((shared, start)) = shared_at(text, at) else { return .None }
+    let .Some(name) = name_at(text, start, fields) else { return .None }
+    let word = fields[name.number - 1].word
+    let all = letters(word)
+    let end: u64 = 0
+    for _ in 0..shared {
+        if end == all.len() { return .None }
+        end += std.text.decode_char(all, end).len
+    }
+    let gone = all[..end]
+    if !letters(before).ends_with(gone) { return .None }
+    // The shortest beginning of the word that has all of these letters. An accent can be typed after another one
+    // that belongs behind it.
+    let cut: u64 = 0
+    let count: u64 = 0
+    let begun = ""
+    while !begun.starts_with(gone) {
+        let size = std.text.decode_char(word, cut).len
+        count += weight(word[cut..cut + size])
+        cut += size
+        if count >= shared { begun = letters(word[..cut]) }
+    }
+    let skipped = if suffix(word) == name.case { cut } else { cased(word[..cut].clone(), name.case).len() }
+    // The words can share a letter without its accents.
+    let rest = "${begun[gone.len()..]}${fields[name.number - 1].spelled(name.case)[skipped..]}"
+    .Some((name, rest))
+}
+
+/// The offset of the first thing in `text[from..]` that could be a field's name, or the end of `text`.
+priv fn find_name(text: [u8], from: u64) -> u64 {
+    // Underscores are rarer than the letter F.
+    let at = text.find_byte(from, text.len(), '_')
+    while at < text.len() {
+        let end = if at > 0 && text[at - 1] == '\\' { at - 1 } else { at }
+        if end >= from + 5 && spells(text, end - 5, "FIELD") { return end - 5 }
+        at = text.find_byte(at + 1, text.len(), '_')
+    }
+    text.len()
+}
+
+/// Whether `name` is at `at`, in capital or small letters.
+priv fn spells(text: [u8], at: u64, name: str) -> bool {
+    if at + name.len() > text.len() { return false }
+    for i in 0..name.len() { if std.text.ascii_upper(text[at + i]) != name.byte(i) { break false } } else { true }
+}
+
+/// The offset after an underscore at `at`, which Markdown writes as `\_`, or `at` if there is none.
+priv fn after_underscore(text: [u8], at: u64) -> u64 {
+    let rest = text[at..]
+    if rest.starts_with("_") { at + 1 } else if rest.starts_with("\\_") { at + 2 } else { at }
+}

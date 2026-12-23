@@ -89,7 +89,7 @@ jobs:
         working-directory: ./www
         run: pnpm test:core
 
-      # With --seeds, only the test that takes random input runs.
+      # With --seeds, only the tests that take random input run.
       - name: Test the text core with memory checks
         working-directory: ./blood
         run: |

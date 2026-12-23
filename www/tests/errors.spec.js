@@ -7,13 +7,14 @@ const breakable = () => {
     const { module, instance } = await start.apply(WebAssembly, source);
     const exports = { ...instance.exports };
     for (const name of Object.keys(exports).filter((name) => name.startsWith("mm_"))) {
-      exports[name] = (text, size, words, wordsSize, out, room) => {
+      exports[name] = (...args) => {
         if (window.broken === "crash") throw new WebAssembly.RuntimeError("unreachable");
         if (window.broken === "unmasked") {
+          const [text, size, out] = [...args.slice(0, 2), args.at(-2)];
           new Uint8Array(exports.memory.buffer).copyWithin(out, text, text + size);
           return BigInt(size);
         }
-        return instance.exports[name](text, size, words, wordsSize, out, room);
+        return instance.exports[name](...args);
       };
     }
     return { module, instance: { exports } };

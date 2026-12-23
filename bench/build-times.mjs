@@ -22,7 +22,7 @@ const SIDES = [
     first: ["blood", ["pkg", "fetch"]],
     built: [".blood", "cache/blood/objs", "cache/blood/k2-std"],
     build: ["blood", ["build", ".", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", "core.wasm"]],
-    change: ["src/mask.blood", /const PREFIX: str = "FIELD_\d*"/, (n) => `const PREFIX: str = "FIELD_${n}"`],
+    change: ["src/mask.blood", /mut at, "FIELD_\d*"\)/, (n) => `mut at, "FIELD_${n}")`],
   },
 ];
 
