@@ -181,10 +181,9 @@ self.addEventListener("install", (event) => {
 });
 
 /**
- * Reloads those of `pages` that don't do it themselves. A working page reloads as soon as a new version
- * takes over (sw-register.js), except one that is still open from the very first visit. But a page can't
- * start if a worker from before 17 February 2026 answered with the scripts that it had saved: they ask
- * for a text core that is no longer on the server.
+ * Reloads `pages` of a version from before 23 December 2026. A page can't start if a worker from before
+ * 17 February answered with the scripts that it had saved: they ask for a text core that is no longer on
+ * the server. The pages that did start reload by themselves.
  */
 async function reloadDeadPages(pages) {
   await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -195,19 +194,15 @@ async function reloadDeadPages(pages) {
 }
 
 async function activate() {
-  const pages = await self.clients.matchAll({ type: "window" });
+  // All of those versions saved this file. Pages of later ones may hold text that someone has typed.
+  const replacesOld = await caches.match(`${BASE_PATH}/pkg/mask_my_text_bg.wasm`);
+  const pages = replacesOld ? await self.clients.matchAll({ type: "window" }) : [];
   await Promise.all([cleanupCaches(CACHE_NAME), notifyClients(), self.clients.claim()]);
   // Not awaited, because no page can load before this worker is active.
   reloadDeadPages(pages);
 }
 
 self.addEventListener("activate", (event) => event.waitUntil(activate()));
-
-self.addEventListener("message", (event) => {
-  if (event.data?.action === "skipWaiting") {
-    self.skipWaiting();
-  }
-});
 
 self.addEventListener("fetch", (event) => {
   if (event.request.mode === "navigate") {
