@@ -144,12 +144,20 @@ async function pruneRuntimeCache(cache) {
 }
 
 /**
+ * Asks the server even if the browser's own cache has the file. For 10 minutes after a deployment, that
+ * cache can mix files of two versions, and old scripts don't always work with new ones.
+ */
+function fetchCurrent(request) {
+  return fetch(request, { cache: "no-cache" });
+}
+
+/**
  * Answers with the server's file, so that a new version starts right away, or with the saved one if the
  * server can't be reached. It saves nothing, because the saved files must stay one complete version.
  */
 async function networkFirst(request) {
   try {
-    return await fetch(request);
+    return await fetchCurrent(request);
   } catch (error) {
     const cachedResponse = await caches.match(request);
     if (cachedResponse) {
@@ -204,7 +212,7 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.mode === "navigate") {
     event.respondWith(
-      fetch(event.request).catch(async () => {
+      fetchCurrent(event.request).catch(async () => {
         const prefixedFallback = await caches.match(`${BASE_PATH}/`);
         if (prefixedFallback) {
           return prefixedFallback;
