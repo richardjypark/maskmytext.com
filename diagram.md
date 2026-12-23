@@ -79,14 +79,12 @@ graph TD
         SWInstall[Install: Cache Every File of the Build]
         SWActivate[Activate: Clean Old Caches,<br>Reload Pages That Could Not Start]
         SWFetch[Fetch: Page and Scripts from the Network First,<br>the Rest from the Cache First]
-        SWMessage[Handle Messages]
     end
 
     SWInstall -->|"Create Cache"| SC
     SWActivate -->|"Delete Old Versions"| SC
     SC -->|"Return Cached Assets"| SWFetch
     SWFetch -->|"Cache New Assets"| SC
-    SWMessage -->|"skipWaiting Message"| SW
     SW -->|"CACHE_UPDATED Message"| JS
 
     %% Project structure relationships
@@ -168,7 +166,7 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
    - Install: Caches the files that webpack listed, after checking their SHA-256 hashes
    - Activate: Cleans up old caches, notifies clients, and reloads pages of an older version that could not start
    - Fetch: Takes the page and its scripts from the network, or from the cache when offline. Everything else comes from the cache first
-   - Message handling: Updates application when new version detected
+   - Messages: A new worker tells the open pages its version. A page of another version reloads, or offers that if someone has typed text
 
 6. **Project Structure**
    - **www/**: The site

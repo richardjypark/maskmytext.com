@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html data-theme="light" data-mask-mode="asterisks" class="loading">
+<html lang="en" data-version="BUILD_VERSION" data-theme="light" data-mask-mode="asterisks" class="loading">
   <head>
     <meta charset="utf-8" />
     <title>Mask My Text</title>
@@ -11,7 +11,7 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-yrjhayvqNVCaixyWYw6NN88WAf0py6siBOK/Eyz5gBE='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5pLVJ2yQVbHy9iU/t7DuncxKqb18DaVbtxw6ufjRxts='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     />
     <link rel="manifest" href="./manifest.json" />
     <link
@@ -24,6 +24,14 @@
     <!-- The policy above allows this script by its hash. After a change, the browser's console shows the new one. -->
     <script>
       window.__maskMyTextInitDone = false;
+
+      // Before anything shows, so that a dark page doesn't start white. app-init.js sets up the rest.
+      try {
+        const preferred = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = localStorage.getItem("theme") ?? preferred;
+      } catch {
+        // Without access to saved data, app-init.js picks the theme.
+      }
 
       // Never leave core UI hidden if initialization stalls.
       window.setTimeout(() => {
@@ -41,8 +49,13 @@
       }, 2500);
     </script>
     <link rel="stylesheet" href="./styles/main.css" />
+    <!-- Loads the text core together with the scripts and not after them. The fetch() in blood/js/index.mjs must
+         ask for it in the same way, or it is loaded twice. Don't preload a file without a hash in its name: after
+         an update, Safari can use the preloaded copy of the old version. -->
+    <link rel="preload" href="./TEXT_CORE" as="fetch" type="application/wasm" />
   </head>
-  <body>
+  <!-- Without this, Microsoft Edge sends typed text to Microsoft, to check the spelling and to suggest words. -->
+  <body spellcheck="false" writingsuggestions="false">
     <noscript
       >This page contains webassembly and javascript content, please enable
       javascript in your browser.</noscript
@@ -115,13 +128,19 @@
               type="text"
               id="mask-words-input"
               class="mask-words-input"
+              autocomplete="off"
+              autocorrect="off"
               placeholder="Type a word and press Enter to add it to the mask list"
             />
             <p class="mask-words-help">
               Words to be masked in your text. Use commas for multiple words,
               press Enter to add.
             </p>
-            <div id="word-chips" class="word-chips-container"></div>
+            <div id="word-chips" class="word-chips-container" translate="no"></div>
+            <p id="words-not-saved" class="init-warning" role="status">
+              Your browser couldn't save these words. They only work until you
+              close or reload this page.
+            </p>
           </section>
 
           <main class="content">
@@ -146,6 +165,7 @@
               </div>
               <div
                 id="output"
+                translate="no"
                 data-placeholder="Ex: secret123 becomes ********* or FIELD_1 based on selected mode"
               ></div>
             </div>
@@ -179,6 +199,7 @@
                 <div
                   id="decode-output"
                   class="decode-output"
+                  translate="no"
                   data-placeholder="Decoded text will appear here..."
                 ></div>
               </div>
@@ -206,7 +227,10 @@
         <div class="toast-icon">🔄</div>
         <div class="toast-message">
           <div class="toast-title">Update Available</div>
-          <p>A new version of Mask My Text is available.</p>
+          <p>
+            A new version of Mask My Text is available. Updating clears the text
+            that you've typed.
+          </p>
         </div>
       </div>
       <div class="toast-actions">

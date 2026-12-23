@@ -4,9 +4,6 @@ const STORAGE_KEYS = {
   MASK_MODE: "maskMode",
 };
 
-const MAX_WORDS = 500;
-const MAX_WORD_LENGTH = 256;
-
 function safeGetItem(key) {
   try {
     return localStorage.getItem(key);
@@ -16,11 +13,14 @@ function safeGetItem(key) {
   }
 }
 
+/** Returns whether the browser has saved the value. */
 function safeSetItem(key, value) {
   try {
     localStorage.setItem(key, value);
+    return true;
   } catch (error) {
     console.warn(`Unable to write localStorage key '${key}':`, error);
+    return false;
   }
 }
 
@@ -46,7 +46,7 @@ function sanitizeMaskWords(value) {
     }
 
     const word = entry.trim();
-    if (!word || word.length > MAX_WORD_LENGTH) {
+    if (!word) {
       continue;
     }
 
@@ -56,10 +56,6 @@ function sanitizeMaskWords(value) {
 
     deduped.add(word);
     words.push(word);
-
-    if (words.length >= MAX_WORDS) {
-      break;
-    }
   }
 
   return words;
@@ -87,9 +83,10 @@ export function loadMaskWords() {
   }
 }
 
+/** Returns whether all the words will still be there when the page is opened again. */
 export function saveMaskWords(words) {
   const sanitized = sanitizeMaskWords(words);
-  safeSetItem(STORAGE_KEYS.MASK_WORDS, JSON.stringify(sanitized));
+  return safeSetItem(STORAGE_KEYS.MASK_WORDS, JSON.stringify(sanitized));
 }
 
 export function clearMaskWords() {

@@ -1,45 +1,6 @@
-const { existsSync, readFileSync, readdirSync } = require("node:fs");
-const { createServer } = require("node:http");
-const path = require("node:path");
+const { readdirSync } = require("node:fs");
 const { test, expect } = require("@playwright/test");
-
-const DIST = path.join(__dirname, "../dist");
-const TYPES = {
-  ".css": "text/css",
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".json": "application/json",
-  ".png": "image/png",
-  ".svg": "image/svg+xml",
-  ".wasm": "application/wasm",
-};
-
-/** The file `name` of the current build, if it has one. */
-function current(name) {
-  const file = path.join(DIST, name);
-  return existsSync(file) ? readFileSync(file) : undefined;
-}
-
-/**
- * Starts a server that answers with what `site.read(name)` returns. Its files are never in the browser's
- * own cache, as when that has expired, so only the service worker can have saved them. Another `caching`
- * header changes that.
- */
-async function serve(site, caching = "no-store") {
-  const server = createServer((request, response) => {
-    const { pathname } = new URL(request.url, "http://localhost");
-    const name = pathname === "/" ? "index.html" : pathname.slice(1);
-    const body = site.read(name);
-    if (body === undefined) {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, { "content-type": TYPES[path.extname(name)], "cache-control": caching });
-    response.end(body);
-  });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
-  return server;
-}
+const { DIST, current, serve } = require("./serve.js");
 
 async function expectMasking(page) {
   await expect(page.locator("html")).toHaveClass(/js-loaded/);
@@ -83,16 +44,84 @@ test("right after a deployment, the page and its scripts are all new", async ({ 
   server.closeAllConnections();
 });
 
+test.describe("when a new version takes over", () => {
+  /** The current build as the version "next". */
+  function next(name) {
+    const [, version] = /data-version="(.+?)"/.exec(current("index.html"));
+    return /\.(html|js)$/.test(name) ? String(current(name)).replaceAll(version, "next") : current(name);
+  }
+
+  /** Opens the current version, puts the next one on the server, and returns what to do at the end. */
+  async function visitThenDeploy(page) {
+    const site = { read: current };
+    const server = await serve(site);
+    await page.goto(`http://localhost:${server.address().port}/`);
+    await expect(page.locator("html")).toHaveClass(/js-loaded/);
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    site.read = next;
+    return () => {
+      server.close();
+      server.closeAllConnections();
+    };
+  }
+
+  const update = (page) => page.evaluate(async () => void (await (await navigator.serviceWorker.ready).update()));
+
+  /** Waits until the next version is in charge and has had the time to reload pages that couldn't start. */
+  async function expectTakeover(page) {
+    await expect.poll(() => page.evaluate(() => caches.keys())).toEqual(["next"]);
+    await page.waitForTimeout(2000);
+  }
+
+  test("a page without typed text gets it at once", async ({ page }) => {
+    const close = await visitThenDeploy(page);
+    await update(page).catch(() => {}); // The page can reload before it answers.
+    await expect(page.locator("html")).toHaveAttribute("data-version", "next");
+    close();
+  });
+
+  test("typed text stays until the visitor updates", async ({ page }) => {
+    const close = await visitThenDeploy(page);
+    await expectMasking(page);
+    await update(page);
+    await expect(page.locator("#update-toast")).toHaveClass(/show/);
+    await expectTakeover(page);
+    await expect(page.locator("#input")).toHaveValue("my secret value");
+    await page.fill("#input", "another secret");
+    await expect(page.locator("#output")).toHaveText("another ******");
+
+    await page.click("#update-now");
+    await expect(page.locator("html")).toHaveAttribute("data-version", "next");
+    close();
+  });
+
+  test("a page that is already new stays as it is", async ({ page }) => {
+    const close = await visitThenDeploy(page);
+    const url = page.url();
+    await page.goto("about:blank");
+    let loads = 0;
+    page.on("framenavigated", () => loads++);
+    await page.goto(url);
+    await expect(page.locator("html")).toHaveAttribute("data-version", "next");
+    await update(page);
+    await expectTakeover(page);
+    expect(loads).toBe(1);
+    await expect(page.locator("#update-toast")).not.toHaveClass(/show/);
+    close();
+  });
+});
+
 test("a page that can't start after a deployment comes back by itself", async ({ page }) => {
-  // Until 17 February 2026, the service worker answered with scripts that it had saved, but it didn't save
-  // the text core that they load.
+  // Until 17 February 2026, the service worker answered with scripts that it had saved, but it saved another
+  // copy of the text core than the one that they load.
   const core = readdirSync(DIST).find((name) => name.endsWith(".wasm"));
   const older = {
     "older.wasm": current(core),
+    "pkg/mask_my_text_bg.wasm": current(core),
     "app-init.js": String(current("app-init.js")).replace(core, "older.wasm"),
     "service-worker.js": `
       self.addEventListener("install", (event) => {
-        const files = ["/", "/bootstrap.js", "/app-init.js"];
+        const files = ["/", "/bootstrap.js", "/app-init.js", "/pkg/mask_my_text_bg.wasm"];
         event.waitUntil(caches.open("older").then((cache) => cache.addAll(files)));
         self.skipWaiting();
       });

@@ -2,7 +2,9 @@
 import { createCore } from "./core.mjs";
 
 const file = new URL("../dist/mask_my_text.wasm", import.meta.url);
-const core = createCore(await WebAssembly.instantiateStreaming(fetch(file)));
+// Safari only uses the preload in index.html for a request in this mode, and Chrome only with credentials.
+const request = fetch(file, { mode: "no-cors", credentials: "include" });
+const core = createCore(await WebAssembly.instantiateStreaming(request));
 
 // Blood is young, and some browsers and phones were never tested. If the core gets this wrong in one of
 // them, the page must not start, because it could show text that only looks masked.

@@ -12,15 +12,27 @@ const SW_VERSION = process.env.GITHUB_SHA
       .slice(0, 14)}`;
 
 /**
- * Puts every file of the build in place of BUILD_FILES in the service worker, as [path, SHA-256], so
- * that what it saves for offline use can't differ from what the page loads.
+ * Fills in what only the build knows. In the page, that is BUILD_VERSION and the text core's name for
+ * TEXT_CORE. In the service worker, BUILD_FILES becomes a list of all files as [path, SHA-256], so that
+ * what it saves for offline use can't differ from what the page loads.
  */
-const listFilesInServiceWorker = {
+const fillInFiles = {
   apply: (compiler) =>
-    compiler.hooks.compilation.tap("ListFiles", (compilation) =>
+    compiler.hooks.compilation.tap("FillInFiles", (compilation) =>
       compilation.hooks.processAssets.tap(
-        { name: "ListFiles", stage: Compilation.PROCESS_ASSETS_STAGE_REPORT },
+        { name: "FillInFiles", stage: Compilation.PROCESS_ASSETS_STAGE_REPORT },
         (assets) => {
+          const fillIn = (name, placeholder, value) =>
+            compilation.updateAsset(name, (asset) => {
+              const [before, after, ...more] = String(asset.source()).split(placeholder);
+              if (after === undefined || more.length > 0) {
+                throw new Error(`${name} must use ${placeholder} once.`);
+              }
+              return new sources.RawSource(before + value + after);
+            });
+
+          fillIn("index.html", "BUILD_VERSION", SW_VERSION);
+          fillIn("index.html", "TEXT_CORE", Object.keys(assets).find((name) => name.endsWith(".wasm")));
           const files = Object.keys(assets)
             .filter((name) => name !== "service-worker.js")
             .sort() // The same build must give the same worker, or browsers take it for a new version.
@@ -29,13 +41,7 @@ const listFilesInServiceWorker = {
               const hash = createHash("sha256").update(assets[name].buffer());
               return [name, `sha256-${hash.digest("base64")}`];
             });
-          compilation.updateAsset("service-worker.js", (worker) => {
-            const [before, after, ...more] = worker.source().split("BUILD_FILES");
-            if (after === undefined || more.length > 0) {
-              throw new Error("service-worker.js must use BUILD_FILES once.");
-            }
-            return new sources.RawSource(before + JSON.stringify(files) + after);
-          });
+          fillIn("service-worker.js", "BUILD_FILES", JSON.stringify(files));
         }
       )
     ),
@@ -64,7 +70,7 @@ module.exports = {
         { from: "icons", to: "icons" },
       ],
     }),
-    listFilesInServiceWorker,
+    fillInFiles,
   ],
   module: {
     rules: [

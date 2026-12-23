@@ -700,6 +700,10 @@
         background-color: var(--button-hover);
       }
 
+      [data-theme="dark"] .toast-primary:not(:hover) {
+        color: var(--bg-color);
+      }
+
       .toast-secondary {
         background-color: transparent;
         color: var(--text-color);

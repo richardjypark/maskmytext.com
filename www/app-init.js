@@ -120,7 +120,6 @@ export function initApp() {
 
   let maskWords = new Set(loadMaskWords());
   let maskMode = loadMaskMode();
-  let registrationHandle = null;
 
   const updateMaskedText = () => {
     try {
@@ -131,9 +130,15 @@ export function initApp() {
     }
   };
 
+  /** Words that aren't saved are readable again next time, so the page must say so. */
+  const storeWords = () => {
+    const lost = !saveMaskWords([...maskWords]) && maskWords.size > 0;
+    document.getElementById("words-not-saved")?.classList.toggle("show", lost);
+  };
+
   const removeWord = (word) => {
     maskWords.delete(word);
-    saveMaskWords([...maskWords]);
+    storeWords();
     renderWordChips(wordChipsContainer, maskWords, removeWord);
     updateMaskedText();
   };
@@ -148,7 +153,7 @@ export function initApp() {
     }
 
     if (added) {
-      saveMaskWords([...maskWords]);
+      storeWords();
       renderWordChips(wordChipsContainer, maskWords, removeWord);
       updateMaskedText();
     }
@@ -162,6 +167,16 @@ export function initApp() {
 
     applyWords(words);
     maskWordsInput.value = "";
+  };
+
+  /** Browsers join pasted lines, which would turn a list with one word per line into a single word. */
+  const insertList = (event, data) => {
+    const words = data.getData("text").trim().split(/[\t\n\v\r]+/);
+    if (words.length > 1) {
+      event.preventDefault();
+      const { selectionStart, selectionEnd } = maskWordsInput;
+      maskWordsInput.setRangeText(words.join(", "), selectionStart, selectionEnd, "end");
+    }
   };
 
   const syncDecodeOutput = () => {
@@ -210,10 +225,12 @@ export function initApp() {
   });
 
   maskWordsInput.addEventListener("blur", processAndAddWords);
+  maskWordsInput.addEventListener("paste", (event) => insertList(event, event.clipboardData));
+  maskWordsInput.addEventListener("drop", (event) => insertList(event, event.dataTransfer));
 
   clearWordsBtn.addEventListener("click", () => {
     maskWords.clear();
-    saveMaskWords([]);
+    storeWords();
     renderWordChips(wordChipsContainer, maskWords, removeWord);
     updateMaskedText();
     syncDecodeOutput();
@@ -252,6 +269,7 @@ export function initApp() {
 
   clearDataBtn.addEventListener("click", () => {
     maskWords.clear();
+    storeWords();
     clearMaskWords();
     clearTheme();
     renderWordChips(wordChipsContainer, maskWords, removeWord);
@@ -301,10 +319,7 @@ export function initApp() {
     updateToast.classList.remove("show");
   });
 
-  updateNowBtn.addEventListener("click", () => {
-    updateToast.classList.remove("show");
-    registrationHandle?.applyUpdate();
-  });
+  updateNowBtn.addEventListener("click", () => window.location.reload());
 
   window.__maskMyTextInitDone = true;
   document.getElementById("init-warning")?.classList.remove("show");
@@ -314,17 +329,16 @@ export function initApp() {
   updateMaskedText();
 
   registerServiceWorker({
-    onUpdateAvailable: () => {
-      updateToast.classList.add("show");
+    version: document.documentElement.dataset.version,
+    onUpdate: () => {
+      // Reloading throws away what someone has typed, and until then this page works as before.
+      if ([inputTextarea, maskWordsInput, decodeInput].some((field) => field.value !== "")) {
+        updateToast.classList.add("show");
+      } else {
+        window.location.reload();
+      }
     },
-    onControllerChange: () => {
-      window.location.reload();
-    },
-  })
-    .then((handle) => {
-      registrationHandle = handle;
-    })
-    .catch((error) => {
-      console.error("Service worker registration setup failed:", error);
-    });
+  }).catch((error) => {
+    console.error("Service worker registration setup failed:", error);
+  });
 }
