@@ -102,7 +102,7 @@ git revert <commit>          # for a merge commit: git revert -m 1 <commit>
 git push
 ```
 
-To go back to the Rust text core, revert the merge that brought in Blood. That also restores the workflow that builds the Rust core. Browsers switch to the deployed version on the next visit, and people's word lists and obfuscated texts work with both.
+To go back to the Rust text core, revert the merge that brought in Blood. That also restores the workflow that builds the Rust core. Browsers switch to the deployed version on the next visit, and people's word lists work with every version. Their obfuscated texts may not: versions from before the numbers of the fields were saved (`www/src/state/word-list.js`) number the words by length, and drop the saved numbers as soon as the page opens. From then on, newer texts can decode to the wrong names, also after going forward again.
 
 ### Upgrade Blood
 

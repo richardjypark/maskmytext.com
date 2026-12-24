@@ -30,7 +30,7 @@ graph TD
     %% Caching relationships
     JS <-->|"Store/Retrieve (theme, maskMode, maskWords)"| LS
     SW <-->|"Cache Assets (HTML, JS, WASM, icons)"| SC
-    JS <-->|"Runtime State (maskWords Set, UI states)"| MC
+    JS <-->|"Runtime State (word list, UI states)"| MC
     BC <-->|"Compiled WASM Module"| WASM
 
     %% WASM module details
@@ -68,10 +68,10 @@ graph TD
     AProcess -->|Masked Text| AOutput
 
     FInput -->|Text| FProcess
-    FMaskWords -->|Word List sorted by length| FProcess
+    FMaskWords -->|Word List with Field Numbers| FProcess
     FProcess -->|Obfuscated Text| FOutput
     FOutput -->|Obfuscated Text| FDecode
-    FMaskWords -->|Word List| FDecode
+    FMaskWords -->|Word List with Field Numbers| FDecode
     FDecode -->|Original Text| FDecoded
 
     %% Service Worker Details
@@ -107,7 +107,7 @@ graph TD
     subgraph "LocalStorage Items"
         Theme["theme: 'dark'|'light'"]
         MaskM["maskMode: 'asterisks'|'field_numbers'"]
-        Words["maskWords: JSON array"]
+        Words["maskWords: JSON array of words and field numbers"]
     end
 
     Theme -.->|Stored in| LS
@@ -134,8 +134,9 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
    - **mask_text**: Replaces sensitive words with asterisks (**\***)
    - **mask_text_with_fields**: Replaces words with FIELD_N placeholders
    - **decode_obfuscated_text**: Converts FIELD_N back to original words
-   - Where several words match, hides the longest
-   - Preserves case information (lowercase, First letter, ALL CAPS)
+   - Finds a word also if a program has changed its apostrophes, dashes, spaces or accents
+   - Where several words match, hides the longest, and all of them if they overlap
+   - Preserves case information (lowercase, First letter, ALL CAPS), and otherwise puts a word back as the list spells it
    - The page tries all three once before it starts, and doesn't start if a result is wrong
    - After a crash, the page shows an error, and the next call gets a new instance of the module
 
@@ -144,19 +145,19 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
    - **Local Storage**:
      - theme: 'dark'|'light' theme preference
      - maskMode: 'asterisks'|'field_numbers' masking method
-     - maskWords: JSON array of words to mask
+     - maskWords: JSON array of the words to mask, then the number of each word's field, then the highest number so far. A word keeps its number until the list is cleared. Older versions of the page only read the words
    - **Service Worker Cache**:
      - Caches every file of the build for offline use, all of them or none
      - One cache for each deployed version
      - Path-aware caching for different environments
-   - **Memory Cache**: Runtime state (Set of maskWords, UI states)
+   - **Memory Cache**: Runtime state (word list, UI states). When one tab saves the words, the others load them
    - **Browser Cache**: Compiled WebAssembly module
 
 4. **Data Flow**
 
    - User inputs text and manages word list
    - JavaScript checks maskMode and calls appropriate WASM function
-   - WASM finds all words at once with an Aho-Corasick automaton, ignoring letter case
+   - WASM finds all words at once with an Aho-Corasick automaton, ignoring letter case and other differences in spelling
    - Asterisks mode: Words replaced with **\***
    - Field numbers mode: Words replaced with FIELD_N
    - Decode functionality available for field numbers mode
@@ -173,10 +174,13 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
      - **index.html**: The UI
      - **bootstrap.js**: Loads the app, or shows why it can't start
      - **app-init.js**: The app
+     - **src/state/**: The word list with its numbers, and what the browser saves
      - **index.js**: WebAssembly bridge
      - **service-worker.js**: Offline support
    - **blood/**: The text core
-     - **src/mask.blood**: Masking and decoding
+     - **src/mask.blood**: Finds the words and hides them
+     - **src/decode.blood**: Puts them back
+     - **src/spelling.blood**: Which spellings count as the same word
      - **src/case.blood**: Letter case
      - **js/core.mjs**: Passes text to the WebAssembly module and back
    - **parity/**: What the earlier Rust core gave for 8,485 inputs and for every Unicode character, and which of those results are different on purpose

@@ -43,6 +43,27 @@ test("says so when the browser can't save the words", async ({ page }) => {
   await expect(page.locator("#output")).toHaveText("my ******");
 });
 
+test("words that couldn't be saved stay when another tab saves its own", async ({ context, page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    };
+  });
+  await page.goto("/");
+  await page.fill("#mask-words-input", "secret");
+  await page.press("#mask-words-input", "Enter");
+  await expect(page.locator("#words-not-saved")).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await page.evaluate(() => window.addEventListener("storage", () => (window.heard = true)));
+  await other.fill("#mask-words-input", "other");
+  await other.press("#mask-words-input", "Enter");
+  await expect.poll(() => page.evaluate(() => window.heard)).toBe(true);
+  await page.fill("#input", "my secret");
+  await expect(page.locator("#output")).toHaveText("my ******");
+});
+
 test("the browser may not send texts or words to its maker's servers", async ({ page }) => {
   await page.goto("/");
   const allowed = await page.evaluate(() => {

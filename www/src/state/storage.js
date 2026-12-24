@@ -61,7 +61,8 @@ function sanitizeMaskWords(value) {
   return words;
 }
 
-export function loadMaskWords() {
+/** The saved words, and after them their field numbers. Versions without numbers skip these. */
+function readMaskWords() {
   const raw = safeGetItem(STORAGE_KEYS.MASK_WORDS);
   if (raw === null) {
     return [];
@@ -69,13 +70,7 @@ export function loadMaskWords() {
 
   try {
     const parsed = JSON.parse(raw);
-    const sanitized = sanitizeMaskWords(parsed);
-
-    if (JSON.stringify(parsed) !== JSON.stringify(sanitized)) {
-      safeSetItem(STORAGE_KEYS.MASK_WORDS, JSON.stringify(sanitized));
-    }
-
-    return sanitized;
+    return Array.isArray(parsed) ? parsed : [];
   } catch (error) {
     console.warn("Invalid maskWords payload. Resetting localStorage key.", error);
     safeRemoveItem(STORAGE_KEYS.MASK_WORDS);
@@ -83,10 +78,40 @@ export function loadMaskWords() {
   }
 }
 
+export function loadMaskWords() {
+  return sanitizeMaskWords(readMaskWords());
+}
+
+/**
+ * The number of each word's field, and then the highest number that a word has had. Empty if there are none,
+ * or if they don't fit the words.
+ */
+export function loadFieldNumbers() {
+  const saved = readMaskWords();
+  const words = sanitizeMaskWords(saved);
+  const numbers = saved.filter((entry) => Number.isInteger(entry));
+  const highest = numbers[words.length];
+  const fits =
+    numbers.length === words.length + 1 &&
+    new Set(numbers.slice(0, -1)).size === words.length &&
+    numbers.every((number) => number > 0 && number <= highest);
+  return fits ? numbers : [];
+}
+
 /** Returns whether all the words will still be there when the page is opened again. */
-export function saveMaskWords(words) {
+export function saveMaskWords(words, fieldNumbers = []) {
   const sanitized = sanitizeMaskWords(words);
-  return safeSetItem(STORAGE_KEYS.MASK_WORDS, JSON.stringify(sanitized));
+  return safeSetItem(STORAGE_KEYS.MASK_WORDS, JSON.stringify([...sanitized, ...fieldNumbers]));
+}
+
+/** Calls `callback` when another tab has saved the words, or may have while the browser had put this page away. */
+export function watchMaskWords(callback) {
+  window.addEventListener("storage", ({ key }) => {
+    if (key === STORAGE_KEYS.MASK_WORDS || key === null) callback();
+  });
+  window.addEventListener("pageshow", ({ persisted }) => {
+    if (persisted) callback();
+  });
 }
 
 export function clearMaskWords() {

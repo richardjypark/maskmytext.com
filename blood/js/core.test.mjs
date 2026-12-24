@@ -22,6 +22,39 @@ test("a result much longer than its input comes back whole", async () => {
 test("values that are not strings are not words", async () => {
   const core = createCore(await start());
   assert.equal(core.mask_text("1 null a", new Set([1, null, {}, "a"])), "1 null *");
+  assert.equal(core.mask_text_with_fields("1 null a", new Set([1, null, {}, "a"])), "1 null FIELD_1");
+  assert.equal(core.mask_text_with_fields("1 null a", [1, null, {}, "a"]), "1 null FIELD_4");
+});
+
+test("an array gives each word the number of its place, and a set the longest word the first number", async () => {
+  const core = createCore(await start());
+  assert.equal(core.mask_text("Bob, Alice", ["bob", "", "alice"]), "***, *****");
+  assert.equal(core.mask_text_with_fields("Bob, Alice", ["bob", "", "alice"]), "FIELD_1_F, FIELD_3_F");
+  assert.equal(core.decode_obfuscated_text("FIELD_1_F, FIELD_2, FIELD_3_F", ["bob", "", "alice"]), "Bob, FIELD_2, Alice");
+  assert.equal(core.mask_text_with_fields("Bob, Alice", new Set(["bob", "", "alice"])), "FIELD_2_F, FIELD_1_F");
+});
+
+// Keyboards, web pages and file names on a Mac give the same letter in different forms.
+test("letters with accents are hidden in each of their forms", async () => {
+  const core = createCore(await start());
+  const letters = Array.from({ length: 0x10000 }, (_, c) => String.fromCharCode(c)).filter((letter) => {
+    const [apart, joined] = [letter.normalize("NFD"), letter.normalize("NFC")];
+    // See ../tables.mjs for the ones that the core doesn't know.
+    const unused = joined !== letter && ([...joined].length === 1 || /^\p{Mn}/u.test(letter));
+    return apart !== letter && !unused && !apart.includes("\u0345");
+  });
+  assert.ok(letters.length > 12_000);
+  const forms = [letters, ...["NFC", "NFD"].map((form) => letters.map((letter) => letter.normalize(form)))];
+  for (const words of forms) {
+    for (const text of forms) assert.equal(core.mask_text(text.join(" "), words).replace(/[* ]+/g, ""), "");
+  }
+});
+
+test("a name is hidden with every kind of white space in it", async () => {
+  const core = createCore(await start());
+  const spaces = Array.from({ length: 0x10000 }, (_, c) => String.fromCharCode(c)).filter((c) => /\p{White_Space}/u.test(c));
+  assert.equal(spaces.length, 25);
+  for (const space of spaces) assert.match(core.mask_text(`John${space}Smith`, ["john smith"]), /^\*+$/);
 });
 
 test("an instance is initialized once", async () => {

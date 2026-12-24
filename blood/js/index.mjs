@@ -8,10 +8,10 @@ const core = createCore(await WebAssembly.instantiateStreaming(request));
 
 // Blood is young, and some browsers and phones were never tested. If the core gets this wrong in one of
 // them, the page must not start, because it could show text that only looks masked.
-const words = new Set(["secret", "m\u00FCller"]);
+const words = ["secret", "", "m\u00FCller"];
 const start = "Nothing here needs hiding. ".repeat(4);
 const text = `${start}M\u00DCLLER has a Secret.`;
-const fields = `${start}FIELD_1_A has a FIELD_2_F.`;
+const fields = `${start}FIELD_3_A has a FIELD_1_F.`;
 if (
   core.mask_text(text, words) !== `${start}******* has a ******.` ||
   core.mask_text_with_fields(text, words) !== fields ||

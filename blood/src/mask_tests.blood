@@ -25,12 +25,23 @@ priv fn masked(text: str, words: [str]) -> str fails { std.Malformed } {
 }
 
 priv fn fielded(text: str, words: [str]) -> str fails { std.Malformed } {
-    run(text, words) { text, words, mut out => mask_text_with_fields(text, words, mut out)? }?
+    run(text, words) { text, words, mut out => mask_text_with_fields(text, words, false, mut out)? }?
 }
 
 priv fn decoded(text: str, words: [str]) -> str fails { std.Malformed } {
-    run(text, words) { text, words, mut out => decode_obfuscated_text(text, words, mut out)? }?
+    run(text, words) { text, words, mut out => decode_obfuscated_text(text, words, false, mut out)? }?
 }
+
+/// `fielded` and `decoded` for words with fixed numbers, as the page has them.
+priv fn numbered(text: str, words: [str]) -> str fails { std.Malformed } {
+    run(text, words) { text, words, mut out => mask_text_with_fields(text, words, true, mut out)? }?
+}
+
+priv fn named(text: str, words: [str]) -> str fails { std.Malformed } {
+    run(text, words) { text, words, mut out => decode_obfuscated_text(text, words, true, mut out)? }?
+}
+
+priv fn folded_word(word: str) -> str fails { std.Malformed } { Folded.of(word)?.bytes.to_str()? }
 
 test "test_mask_text_basic" {
     let words = ["secret", "password"]
@@ -221,7 +232,7 @@ test "test_decode_obfuscated_text_adjacent_field_chains" {
 test "a result that does not fit reports its size and stays inside out" {
     let out: [u8; 12] = [7; 12]
     // The packed word list holds "a".
-    let size = mask_text_with_fields("a b a", b"\x01\x00\x00\x00a", mut out)?
+    let size = mask_text_with_fields("a b a", b"\x01\x00\x00\x00a", false, mut out)?
     assert size == 17
     assert std.slice.eq(out, b"FIELD_1 b \x07\x07")
 }
@@ -269,6 +280,100 @@ test "words with one lowercase form share a field, and each is looked for" {
     assert decoded("FIELD_1 FIELD_2_A", words)? == "i\u{307}z AB"
 }
 
+/// Whether each of `spellings` is hidden as a whole, whichever of them is in the list.
+priv fn are_one_word(spellings: [str]) -> bool fails { std.Malformed } {
+    for word in spellings {
+        for text in spellings {
+            if masked("<$text>", [word.clone()])? != "<${std.text.repeat("*", text.len())}>" { return false }
+        }
+    }
+    true
+}
+
+// The Rust core left all but the first spelling readable, and so did the Blood core at first.
+test "a word is hidden in each spelling that programs give it" {
+    // Curly apostrophes, an accent and a prime in their place, and the letter that Ukrainian has there.
+    assert are_one_word(["O'Brien", "O\u{2019}Brien", "O\u{2018}BRIEN", "O`Brien", "o\u{B4}brien", "O\u{2032}Brien", "O\u{2BC}Brien"])?
+    assert are_one_word(["\"Ace\" Li", "\u{201C}Ace\u{201D} Li", "\u{AB}Ace\u{BB} Li"])?
+    // Hyphens, dashes and the minus sign.
+    assert are_one_word(["Anne-Marie", "Anne\u{2010}Marie", "Anne\u{2011}Marie", "Anne\u{2013}Marie", "Anne\u{2212}Marie"])?
+    // Line breaks, tabs, wide spaces and more than one of them.
+    assert are_one_word(["John Smith", "John\nSmith", "John\r\n  Smith", "John\tSmith", "John\u{A0}Smith", "John \u{3000}\u{2009} Smith"])?
+    // Soft hyphens, zero-width spaces and marks for the direction of writing.
+    assert are_one_word(["John Smith", "Jo\u{AD}hn Smith", "John\u{200B} \u{FEFF}Smith", "J\u{202A}ohn Sm\u{2060}ith"])?
+    // Full-width letters.
+    assert are_one_word(["Li-3", "\u{FF2C}\u{FF49}\u{FF0D}\u{FF13}"])?
+}
+
+test "an accent can be a part of its letter or follow it" {
+    assert are_one_word(["Jos\u{E9}", "Jose\u{301}", "JOS\u{C9}", "JOSE\u{301}"])?
+    // Vietnamese programs on Windows only join some of them.
+    assert are_one_word(["Vi\u{1EC7}t", "Vie\u{323}\u{302}t", "Vi\u{EA}\u{323}t"])?
+    assert are_one_word(["\u{AE40}\u{AE30}", "\u{1100}\u{1175}\u{11B7}\u{1100}\u{1175}"])?
+    assert are_one_word(["\u{304C}", "\u{304B}\u{3099}"])?
+    // Bengali, as typed, on web pages and in file names on a Mac.
+    assert are_one_word(["\u{9AE}\u{9CB}\u{9DF}", "\u{9AE}\u{9CB}\u{9AF}\u{9BC}", "\u{9AE}\u{9C7}\u{9BE}\u{9AF}\u{9BC}"])?
+    // The accent makes another letter, so this is another word.
+    assert masked("Jose", ["Jos\u{E9}"])? == "Jose"
+}
+
+test "a name doesn't go on after a blank line" {
+    assert masked("John\n\nSmith John\n \nSmith", ["John Smith"])? == "John\n\nSmith John\n \nSmith"
+}
+
+test "a space behind an invisible character isn't a part of the word" {
+    assert masked("Smith.", ["\u{200B} Smith \u{200B}"])? == "*****."
+    assert masked("Smith.", ["\u{200B}"])? == "Smith."
+}
+
+test "overlapping words are both hidden, and come back" {
+    let words = ["John Smith", "Smith Jones", "Jo"]
+    assert masked("John Smith Jones", words)? == std.text.repeat("*", 16)
+    assert numbered("John Smith Jones, Jo", words)? == "FIELD_1_F_C5_FIELD_2_F, FIELD_3_F"
+    assert named("FIELD_1_F_C5_FIELD_2_F, FIELD_3_F", words)? == "John Smith Jones, Jo"
+    assert named("FIELD\\_1\\_F\\_C5\\_FIELD\\_2\\_F", words)? == "John Smith Jones"
+    // Only words that do share so many letters overlap.
+    assert named("FIELD_1_F_C4_FIELD_2_F FIELD_1_F_C99_FIELD_2_F", words)? == "John Smith_C4_Smith Jones John Smith_C99_Smith Jones"
+    // The long word covers the short one, and each word can overlap the next.
+    assert numbered("abcdefg", ["abc", "bcd", "cdef", "fg"])? == "FIELD_1_C1_FIELD_3_C1_FIELD_4"
+    assert named("FIELD_1_C1_FIELD_3_C1_FIELD_4", ["abc", "bcd", "cdef", "fg"])? == "abcdefg"
+}
+
+test "a word comes back as the list spells it" {
+    let words = ["John Smith", "O'Brien", "McDonald", "iPhone", "alice"]
+    assert numbered("John Smith, O\u{2019}Brien, McDonald, iPhone, Alice", words)? == "FIELD_1_F, FIELD_2_F, FIELD_3_F, FIELD_4, FIELD_5_F"
+    assert named("FIELD_1_F, FIELD_2_F, FIELD_3_F, FIELD_4, FIELD_5_F", words)? == "John Smith, O'Brien, McDonald, iPhone, Alice"
+    assert named("FIELD_1 FIELD_1_A FIELD_4_A", words)? == "john smith JOHN SMITH IPHONE"
+}
+
+test "a word's place in a numbered list is its number, also when others are gone" {
+    assert numbered("Bob and Alice and Carol", ["bob", "", "carol"])? == "FIELD_1_F and Alice and FIELD_3_F"
+    assert named("FIELD_1_F and FIELD_2_F and FIELD_3_F", ["bob", "", "carol"])? == "Bob and FIELD_2_F and Carol"
+    assert numbered("Alice", ["", "alice"])? == "FIELD_2_F"
+}
+
+test "text after a field never reads as a part of its name" {
+    // Each word, and what the list's later growth could make of `FIELD_11`.
+    let words = [if i == 0 { "ab" } else { "word$i" } for i in 0..12]
+    for text in ["ab1", "ab1985", "ab_A", "ab_Fred", "ab\\_A", "ab_EOW1", "ab_EOW_", "AB_EOW_1", "ab_L2", "ab_1_ab", "ab_C1_ba", "ab_C2_ab"] {
+        let fields = numbered(text, words)?
+        assert fields.starts_with("FIELD_1")
+        assert named(fields, words)? == text
+    }
+    assert numbered("ab1985 ab_Fred ab.", words)? == "FIELD_1_EOW1985 FIELD_1_EOW_Fred FIELD_1."
+}
+
+test "fields that an AI model has rewritten decode" {
+    let words = ["alice", "bob"]
+    assert named("FIELD\\_1\\_F met FIELD\\_2\\_A.", words)? == "Alice met BOB."
+    assert named("field_1 field_1_f Field_2_F field_2_a.", words)? == "alice Alice Bob BOB."
+    assert named("field_1_first(field_2)", words)? == "alice_first(bob)"
+    assert named("field_1_field_2_f@field_2field_1.com", words)? == "alice_Bob@bobalice.com"
+    // These are ordinary names in programs, or fields that there aren't.
+    let others = "textfield_1 custom_field_1 _field_1 field_12 field_3 field_0 field1 field_ FIELDS_1 field-1"
+    assert named(others, words)? == others
+}
+
 test "a long chain of fields decodes without recursion" {
     let chain = std.text.repeat("FIELD_1_FIELD_2_", 20_000)
     assert decoded(chain, ["ab", "c"])? == std.text.repeat("ab_c_", 20_000)
@@ -309,6 +414,51 @@ priv fn random_letters(mut r: std.rand.Rng, count: u64) -> str {
     out
 }
 
+/// The spellings of a letter in each row, and pieces of the names of fields.
+priv const PIECES: [[str; 3]; 16] = [
+    ["e", "E", "\u{FF25}"], ["\u{E9}", "\u{C9}", "e\u{301}"], ["\u{1EC7}", "e\u{323}\u{302}", "\u{EA}\u{323}"],
+    ["\u{AE40}", "\u{1100}\u{1175}\u{11B7}", "\u{AE30}"], ["\u{304C}", "\u{304B}\u{3099}", "\u{304B}"], ["'", "\u{2019}", "`"],
+    ["-", "\u{2013}", "\u{2011}"], [" ", "\n", "\u{A0}"], ["  ", "\r\n", "\n\n"], ["\u{AD}", "\u{200B}", "\u{FEFF}"],
+    ["_", "\\_", "\\"], ["A", "a", "F"], ["C1", "c2", "C"], ["EOW", "eow", "_EOW"], ["1", "2", "0"], ["b", "B", "b"],
+]
+
+priv fn random_pieces(mut r: std.rand.Rng, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(PIECES[r.below(16)][r.below(3)]) }
+    out
+}
+
+/// `word` without the white space around it, as JavaScript trims it before the page adds the word.
+priv fn trimmed(word: str) -> str {
+    let from = word.len()
+    let to: u64 = 0
+    let at: u64 = 0
+    while at < word.len() {
+        let next = std.text.decode_char(word, at)
+        if !std.text.is_whitespace(next.c) && next.c != 0xFEFF {
+            from = std.num.min(from, at)
+            to = at + next.len
+        }
+        at += next.len
+    }
+    if to == 0 { "" } else { word[from..to].clone() }
+}
+
+test "whatever the page's words and the text are, no word stays readable, and all come back" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let count = 1 + r.below(12)
+    let words = [if r.below(5) == 0 { "" } else { trimmed(random_pieces(mut r, 1 + r.below(5))) } for _ in 0..count]
+    let text = ""
+    for _ in 0..r.below(40) {
+        if r.below(2) == 0 { text.push(words[r.below(count)]) } else { text.push(random_pieces(mut r, 1 + r.below(3))) }
+    }
+    let hidden = masked(text, words)?
+    assert hidden.len() == text.len()
+    for word in words { for form in spellings(word)? { assert !folded_word(hidden)?.contains(form) } }
+    // The list's spelling comes back, which always has the same letters.
+    assert letters(named(numbered(text, words)?, words)?) == letters(text)
+}
+
 // `blood test . --seeds 2000` tries more of them. CI does so with the address and undefined behavior
 // sanitizers, because Blood's own checks still miss some unsafe code.
 test "whatever the words and the text are, no word stays readable" (seed: u64) {
@@ -321,8 +471,8 @@ test "whatever the words and the text are, no word stays readable" (seed: u64) {
     let fields = fielded(text, words)?
     assert hidden.len() == text.len()
     for word in words {
-        assert !folded_word(hidden).contains(folded_word(word))
-        assert !folded_word(fields).contains(folded_word(word))
+        assert !folded_word(hidden)?.contains(folded_word(word)?)
+        assert !folded_word(fields)?.contains(folded_word(word)?)
     }
-    assert folded_word(decoded(fields, words)?) == folded_word(text)
+    assert folded_word(decoded(fields, words)?)? == folded_word(text)?
 }

@@ -1,6 +1,10 @@
-// The text core's JavaScript side: the same three functions, with the same behaviour at the boundary,
-// that wasm-bindgen generated for the Rust core. Lone surrogates become U+FFFD on the way in, and a
-// byte order mark survives on the way out.
+// The text core's JavaScript side. Its three functions behave at the boundary like the ones that
+// wasm-bindgen generated for the Rust core: lone surrogates become U+FFFD on the way in, and a byte order
+// mark survives on the way out.
+//
+// Their word list is an array in which a word's place is the number of its field, and an empty string keeps
+// the place of a word that is gone. Or it is a `Set`, whose words get numbers by their length, as the Rust
+// core gave them.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
@@ -21,7 +25,7 @@ export function createCore({ module, instance }) {
   function run(operation, text, words) {
     try {
       core ??= begin(new WebAssembly.Instance(module, {}));
-      return call(core[operation], text, [...words].filter((word) => typeof word === "string"));
+      return call(operation, text, words);
     } catch (error) {
       core = input = output = undefined;
       prepare();
@@ -43,7 +47,7 @@ export function createCore({ module, instance }) {
     const { at, list, end } = pack(text, words);
     output = reserve(output, end - list);
     for (;;) {
-      const result = operation(at + list, end - list, at, list, output.at, output.size);
+      const result = operation(core, [at + list, end - list], [at, list], [output.at, output.size]);
       const size = Number(BigInt.asUintN(64, result));
       // The core can grow its memory, which detaches earlier views of it.
       if (size <= output.size) return decoder.decode(new Uint8Array(core.memory.buffer, output.at, size));
@@ -84,12 +88,22 @@ export function createCore({ module, instance }) {
     return { at, size: size + SPARE };
   }
 
+  /** The function `name` of the core, which has to know whether the words have numbers. */
+  const withFields = (name) => (text, words) => {
+    const numbered = Array.isArray(words);
+    const list = numbered ? words.map((word) => (isWord(word) ? word : "")) : [...words].filter(isWord);
+    return run((core, text, list, out) => core[name](...text, ...list, numbered, ...out), text, list);
+  };
+
   return {
-    mask_text: (text, words) => run("mm_mask_text", text, words),
-    mask_text_with_fields: (text, words) => run("mm_mask_text_with_fields", text, words),
-    decode_obfuscated_text: (text, words) => run("mm_decode_obfuscated_text", text, words),
+    mask_text: (text, words) =>
+      run((core, text, list, out) => core.mm_mask_text(...text, ...list, ...out), text, [...words].filter(isWord)),
+    mask_text_with_fields: withFields("mm_mask_text_with_fields"),
+    decode_obfuscated_text: withFields("mm_decode_obfuscated_text"),
   };
 }
+
+const isWord = (word) => typeof word === "string";
 
 /** The exports of a new instance, which Blood wants initialized once. */
 function begin({ exports }) {

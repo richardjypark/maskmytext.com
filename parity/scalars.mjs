@@ -24,29 +24,36 @@ function* batches() {
 
 const pad = (i) => String(i).padStart(2, "0");
 
-/** `[lower, upper, first upper]` of `word(c)` for each scalar, read back from decoded fields. */
-function decoded(api, batch, word) {
+// A word comes back as the list spells it from a field that has the word's own case, so each case is read from a
+// word in another one. The hyphen is neither cased nor ignorable, which keeps the letter before it out of this.
+const CASES = { "": "A-", _A: "a-", _F: "" };
+
+/** `word(c)` for each scalar in the case that `suffix` stands for, read back from decoded fields. */
+function decoded(api, batch, word, suffix) {
+  const start = CASES[suffix];
   // The trailing number keeps words distinct and is neither cased nor ignorable.
-  const words = new Set(batch.map((c, i) => word(String.fromCodePoint(c)) + pad(i)));
-  const text = batch.map((_, i) => `FIELD_${i + 1}|FIELD_${i + 1}_A|FIELD_${i + 1}_F`).join("\n");
-  return api.decode_obfuscated_text(text, words).split("\n").map((line) => line.split("|").map((s) => s.slice(0, -2)));
+  const words = new Set(batch.map((c, i) => start + word(String.fromCodePoint(c)) + pad(i)));
+  const text = batch.map((_, i) => `FIELD_${i + 1}${suffix}`).join("\n");
+  return api.decode_obfuscated_text(text, words).split("\n").map((line) => line.slice(start.length, -2));
 }
 
 /** The case suffix field mode gives `word(c)` for each scalar. */
 function suffixes(api, batch, word) {
   const words = batch.map((c, i) => word(String.fromCodePoint(c)) + pad(i));
-  return api.mask_text_with_fields(words.join("\n"), new Set(words)).split("\n").map((line, i) => {
-    const field = `FIELD_${i + 1}`;
-    return line.startsWith(field) ? line.slice(field.length) : `unmasked: ${line}`;
+  // No scalar matches the bar, but a line break can be the space at the start of a word.
+  return api.mask_text_with_fields(words.join("|"), new Set(words)).split("|").map((line, i) => {
+    // A character that shows nothing isn't a part of the match when it comes first.
+    const field = line.replace(/^\p{Default_Ignorable_Code_Point}/u, "");
+    return field.startsWith(`FIELD_${i + 1}`) ? field.slice(`FIELD_${i + 1}`.length) : `unmasked: ${line}`;
   });
 }
 
 function one(api, c) {
   const s = String.fromCodePoint(c);
-  const decode = (text) => api.decode_obfuscated_text(text, new Set([s]));
+  const decode = (word, suffix) => api.decode_obfuscated_text(`FIELD_1${suffix}`, new Set([CASES[suffix] + word])).slice(CASES[suffix].length);
   const suffix = (word) => api.mask_text_with_fields(word, new Set([word])).slice("FIELD_1".length);
-  const sigma = SIGMA_WORDS.map(([word, final]) => (final(api.decode_obfuscated_text("FIELD_1", new Set([word(s)]))) ? "1" : "0"));
-  return { mapped: [decode("FIELD_1"), decode("FIELD_1_A"), decode("FIELD_1_F")], suffix: `${suffix(s)}/${suffix(`${s}a`)}`, sigma: sigma.join("") };
+  const sigma = SIGMA_WORDS.map(([word, final]) => (final(decode(word(s), "")) ? "1" : "0"));
+  return { mapped: ["", "_A", "_F"].map((suffix) => decode(s, suffix)), suffix: `${suffix(s)}/${suffix(`${s}a`)}`, sigma: sigma.join("") };
 }
 
 /** Surveys ASCII one scalar at a time, or every `workers`th batch of the rest starting at `share`. */
@@ -71,11 +78,11 @@ function probe(api, share, workers) {
   let turn = 0;
   for (const batch of batches()) {
     if (turn++ % workers !== share) continue;
-    const mapped = decoded(api, batch, (s) => s);
+    const mapped = ["", "_A", "_F"].map((suffix) => decoded(api, batch, (s) => s, suffix));
     const alone = suffixes(api, batch, (s) => s);
     const beforeA = suffixes(api, batch, (s) => `${s}a`);
-    const sigma = SIGMA_WORDS.map(([word, final]) => decoded(api, batch, word).map(([lower]) => (final(lower) ? "1" : "0")));
-    batch.forEach((c, i) => record(c, mapped[i], `${alone[i]}/${beforeA[i]}`, sigma.map((bits) => bits[i]).join("")));
+    const sigma = SIGMA_WORDS.map(([word, final]) => decoded(api, batch, word, "").map((lower) => (final(lower) ? "1" : "0")));
+    batch.forEach((c, i) => record(c, mapped.map((words) => words[i]), `${alone[i]}/${beforeA[i]}`, sigma.map((bits) => bits[i]).join("")));
   }
   return rows;
 }

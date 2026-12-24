@@ -18,13 +18,19 @@ In Node, Blood was faster than the old Rust core on 39 of 41 workloads, tied on 
 
 ## What changed after the full run
 
-The times above and all tables at the end come from one full run. After it, the Blood core, its JavaScript and R2 got their last fixes, which [DIFFERENCES.md](../parity/DIFFERENCES.md) lists. The downloads above are already those of the final files. The rest changed like this:
+The times above and all tables at the end come from one full run. After it, the Blood core, its JavaScript and R2 got their last fixes, which [DIFFERENCES.md](../parity/DIFFERENCES.md) lists. The downloads above already include those. The rest changed like this:
 
 - **Speed:** non-English text takes about 10% less time. Everything else is the same within 7%. This comes from a one-off check of 13 workloads, in which the final core and the one from the full run took turns.
 - **1 MB of non-English text:** Blood now ties with the old Rust core. In the full run, this was the one workload where it was slower.
 - **Memory:** masking 10 MB takes 30 MiB instead of 49, and decoding it 21 instead of 41. That is as much as the old Rust core needs. The JavaScript used to make room for three bytes per character, the most that UTF-8 can take.
 - **Size:** the core has 47.9 KB with gzip instead of 47.3 KB.
 - **Sites:** the full run built the sites with a Rust core from commit `7a30b9f`. `bench/browser.mjs` now takes `33e4a69`, the last commit before Blood. It has the same core, but loads the scripts from the network first, as the Blood site now does too.
+
+Later still, the core learned to find words in other spellings and to hide words that overlap, and the fields got permanent numbers, as [DIFFERENCES.md](../parity/DIFFERENCES.md) says. That costs a part of the gains. In one-off checks against the version before:
+
+- **Size:** the core has 54.9 KB with gzip instead of 47.9 KB. With the page's own scripts, a first visit downloads 7.6 KB more.
+- **Speed:** hiding takes 1.0 to 1.4 times as long, and decoding 1.2 to 1.8 times, or 2.6 times if the text is full of fields. With 10 KB of text and 10 words, that is 0.08 ms instead of 0.06 to hide them, and 0.03 ms instead of 0.02 to decode.
+- **Memory:** the same for ordinary text. But 10 MB in which every word is followed by two spaces needs 129 MiB instead of 33.
 
 `node bench/run.mjs --build` measures the final files and replaces the tables. It needs a computer that is otherwise idle, and this one no longer was.
 
