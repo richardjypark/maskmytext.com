@@ -84,20 +84,20 @@ test("a long text looks and copies as if it were in one piece", async ({ page, b
   });
   expect(Math.abs(heights.divided - heights.whole)).toBeLessThan(1);
 
-  const copied = await output.evaluate((element) => {
+  const copied = await output.evaluate((element, webkit) => {
+    element.focus();
     getSelection().selectAllChildren(element);
-    const clipboardData = new DataTransfer();
-    element.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
-    return clipboardData.getData("text/plain");
-  });
-  expect(copied).toBe(masked);
-
-  // In WebKit, the keys that Playwright presses don't copy.
-  if (browserName !== "webkit") {
-    await output.evaluate((element) => {
-      document.addEventListener("copy", (event) => (window.copied = event.clipboardData.getData("text/plain")));
-      element.focus();
-    });
+    if (webkit) {
+      // There, the keys that Playwright presses don't copy.
+      const clipboardData = new DataTransfer();
+      element.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
+      return clipboardData.getData("text/plain");
+    }
+    document.addEventListener("copy", (event) => (window.copied = event.clipboardData.getData("text/plain")));
+  }, browserName === "webkit");
+  if (browserName === "webkit") {
+    expect(copied).toBe(masked);
+  } else {
     await page.keyboard.press("ControlOrMeta+C");
     expect(await page.evaluate(() => window.copied)).toBe(masked);
   }
