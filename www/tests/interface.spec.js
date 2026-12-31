@@ -55,7 +55,7 @@ test("clearing saved data leaves nothing behind", async ({ page }) => {
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
 });
 
-test("a long text looks and copies as if it were in one piece", async ({ page }) => {
+test("a long text looks and copies as if it were in one piece", async ({ page, browserName }) => {
   await open(page);
   await page.fill("#mask-words-input", "secret");
   await page.press("#mask-words-input", "Enter");
@@ -84,13 +84,23 @@ test("a long text looks and copies as if it were in one piece", async ({ page })
   });
   expect(Math.abs(heights.divided - heights.whole)).toBeLessThan(1);
 
-  await output.evaluate((element) => {
-    document.addEventListener("copy", (event) => (window.copied = event.clipboardData.getData("text/plain")));
-    element.focus();
+  const copied = await output.evaluate((element) => {
     getSelection().selectAllChildren(element);
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
+    return clipboardData.getData("text/plain");
   });
-  await page.keyboard.press("ControlOrMeta+C");
-  expect(await page.evaluate(() => window.copied)).toBe(masked);
+  expect(copied).toBe(masked);
+
+  // In WebKit, the keys that Playwright presses don't copy.
+  if (browserName !== "webkit") {
+    await output.evaluate((element) => {
+      document.addEventListener("copy", (event) => (window.copied = event.clipboardData.getData("text/plain")));
+      element.focus();
+    });
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(await page.evaluate(() => window.copied)).toBe(masked);
+  }
 });
 
 test("nothing moves while the page starts, also with saved words", async ({ page, browserName }) => {
