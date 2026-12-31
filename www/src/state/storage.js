@@ -147,3 +147,7 @@ export function loadMaskMode() {
 export function saveMaskMode(mode) {
   safeSetItem(STORAGE_KEYS.MASK_MODE, mode);
 }
+
+export function clearMaskMode() {
+  safeRemoveItem(STORAGE_KEYS.MASK_MODE);
+}
