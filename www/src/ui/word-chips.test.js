@@ -32,4 +32,26 @@ describe("word chip rendering", () => {
     expect(container.textContent).toContain("gamma");
     expect(container.textContent).not.toContain("alpha");
   });
+
+  it("keeps the chips of words that stay, in the order of the list", () => {
+    const container = document.createElement("div");
+    renderWordChips(container, ["alpha", "beta", "gamma"], vi.fn());
+    const [, beta, gamma] = container.children;
+
+    renderWordChips(container, ["beta", "delta", "gamma"], vi.fn());
+    expect([...container.children].map((chip) => chip.firstChild.textContent)).toEqual(["beta", "delta", "gamma"]);
+    expect(container.children[0]).toBe(beta);
+    expect(container.children[2]).toBe(gamma);
+  });
+
+  it("moves the focus to the next chip when the focused one goes", () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    renderWordChips(container, ["alpha", "beta"], vi.fn());
+    container.querySelector("button").focus();
+
+    renderWordChips(container, ["beta"], vi.fn());
+    expect(document.activeElement).toBe(container.querySelector("button"));
+    container.remove();
+  });
 });

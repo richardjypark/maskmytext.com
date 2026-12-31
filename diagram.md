@@ -175,6 +175,7 @@ This diagram illustrates the architecture and data flow of the Mask My Text appl
      - **bootstrap.js**: Loads the app, or shows why it can't start
      - **app-init.js**: The app
      - **src/state/**: The word list with its numbers, and what the browser saves
+     - **src/ui/**: Shows the word list and the texts, and only draws again what has changed
      - **index.js**: WebAssembly bridge
      - **service-worker.js**: Offline support
    - **blood/**: The text core
