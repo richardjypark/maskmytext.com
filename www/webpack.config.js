@@ -12,9 +12,9 @@ const SW_VERSION = process.env.GITHUB_SHA
       .slice(0, 14)}`;
 
 /**
- * Fills in what only the build knows. In the page, that is BUILD_VERSION and the text core's name for
- * TEXT_CORE. In the service worker, BUILD_FILES becomes a list of all files as [path, SHA-256], so that
- * what it saves for offline use can't differ from what the page loads.
+ * Fills in what only the build knows. In the page, that is BUILD_VERSION, and the names of the text core
+ * for TEXT_CORE and of the stylesheet for STYLESHEET. In the service worker, BUILD_FILES becomes a list of
+ * all files as [path, SHA-256], so that what it saves for offline use can't differ from what the page loads.
  */
 const fillInFiles = {
   apply: (compiler) =>
@@ -33,6 +33,7 @@ const fillInFiles = {
 
           fillIn("index.html", "BUILD_VERSION", SW_VERSION);
           fillIn("index.html", "TEXT_CORE", Object.keys(assets).find((name) => name.endsWith(".wasm")));
+          fillIn("index.html", "STYLESHEET", Object.keys(assets).find((name) => name.endsWith(".css")));
           const files = Object.keys(assets)
             .filter((name) => name !== "service-worker.js")
             .sort() // The same build must give the same worker, or browsers take it for a new version.
@@ -66,7 +67,8 @@ module.exports = {
       patterns: [
         { from: "index.html" },
         { from: "manifest.json" },
-        { from: "styles", to: "styles" },
+        // The hash keeps the service worker of an older version from answering with the stylesheet that it saved.
+        { from: "styles", to: "styles/[name].[contenthash][ext]" },
         { from: "icons", to: "icons" },
       ],
     }),
