@@ -44,6 +44,36 @@ test("right after a deployment, the page and its scripts are all new", async ({ 
   server.closeAllConnections();
 });
 
+test("right after a deployment, the page has its own stylesheet and not the saved one", async ({ page }) => {
+  const [, sheet] = /href="\.\/(styles\/.+?)"/.exec(current("index.html"));
+  // An older version with another stylesheet, which has another name only if its name has a hash.
+  const olderSheet = sheet.replace(/\.[0-9a-f]+\.css$/, ".older.css");
+  const older = (name) => {
+    if (name === olderSheet) return "html { --older: 1 }";
+    if (name === "index.html") return String(current(name)).replace(sheet, olderSheet);
+    if (name !== "service-worker.js") return current(name);
+    const [entry] = new RegExp(`\\["${sheet}","[^"]*"\\]`).exec(current(name));
+    return String(current(name)).replace(entry, JSON.stringify([olderSheet, ""]));
+  };
+  const site = { read: older };
+  const server = await serve(site);
+  const url = `http://localhost:${server.address().port}/`;
+  const olderStyle = () =>
+    page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--older").trim());
+  await page.goto(url);
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  expect(await olderStyle()).toBe("1");
+
+  site.read = current;
+  await page.goto("about:blank");
+  await page.goto(url);
+  await expect(page.locator("html")).toHaveClass(/js-loaded/);
+  expect(await olderStyle()).toBe("");
+  await expect(page.locator("#init-warning")).toBeHidden();
+  server.close();
+  server.closeAllConnections();
+});
+
 test.describe("when a new version takes over", () => {
   /** The current build as the version "next". */
   function next(name) {
