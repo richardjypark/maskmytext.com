@@ -55,7 +55,8 @@
          an update, Safari can use the preloaded copy of the old version. -->
     <link rel="preload" href="./TEXT_CORE" as="fetch" type="application/wasm" />
   </head>
-  <!-- Without this, Microsoft Edge sends typed text to Microsoft, to check the spelling and to suggest words. -->
+  <!-- Without this, Microsoft Edge sends typed text to Microsoft, to check the spelling and to suggest words.
+       Each field needs its own spellcheck="false", too: in Chromium 161, fields ignore the one here. -->
   <body spellcheck="false" writingsuggestions="false">
     <noscript
       >This page contains webassembly and javascript content, please enable
@@ -126,6 +127,7 @@
             autocomplete="off"
             autocorrect="off"
             autocapitalize="off"
+            spellcheck="false"
             placeholder="Names, emails, companies"
             aria-labelledby="words-heading"
             aria-describedby="words-help"
@@ -146,6 +148,7 @@
             </div>
             <textarea
               id="input"
+              spellcheck="false"
               placeholder="Type or paste your text here"
               aria-labelledby="input-heading"
             ></textarea>
@@ -180,6 +183,7 @@
               </div>
               <textarea
                 id="decode-input"
+                spellcheck="false"
                 placeholder="Paste the AI text here"
                 aria-labelledby="decode-input-heading"
               ></textarea>
